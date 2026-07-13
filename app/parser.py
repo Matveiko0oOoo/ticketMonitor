@@ -209,84 +209,216 @@ def _extract_show_meta(link_tag: BeautifulSoup) -> tuple[str, str, str]:
     """
     Walk up the DOM from a ticket link to extract title, date, time.
 
-    RTBD afisha cards typically look like:
-      <div class="afisha-item">
-        <div class="afisha-item__title">Название спектакля</div>
-        <div class="afisha-item__date">15 июля</div>
-        <div class="afisha-item__time">19:00</div>
-        <a href="https://tce.by/...">Купить билет</a>
-      </div>
+    Uses 4 sequential strategies, each more permissive than the last:
 
-    We try several selector patterns and fall back to text extraction.
+    Strategy 1 — CSS class hints:
+      Searches up to 12 ancestor levels for elements whose class names
+      contain afisha/event/performance/card/spectacle keywords.
+
+    Strategy 2 — Heading tags (h1–h4):
+      Inside the found container, looks for any heading tag.
+      On most theatre sites the show name IS the heading.
+
+    Strategy 3 — <time> datetime attribute:
+      Parses ISO datetime="YYYY-MM-DDTHH:MM" for exact date+time.
+
+    Strategy 4 — Regex scan of raw text:
+      Searches the full text of the container for date patterns
+      like "15 июля 2026" or "15.07.2026" and HH:MM time patterns.
+
+    This approach tolerates unknown or changing CSS class names (e.g. when
+    a site returns "Набыць квіткі" — Buy Tickets in Belarusian — as the
+    link text and the real show name lives in a sibling/ancestor node).
     """
-    # Patterns to try for ancestor container
-    ancestor_classes = [
-        "afisha-item",
-        "afisha__item",
-        "performance",
-        "event",
-        "card",
-    ]
+    # ── Strategy 1: find nearest meaningful ancestor container ────────────────
+    # Keywords that typically appear in the CSS class of a show card/block
+    _CONTAINER_HINTS = re.compile(
+        r"afisha|performance|spectacle|event|show|card|poster|schedule|item",
+        re.I,
+    )
 
     container = None
-    parent = link_tag.parent
-    for _ in range(8):  # walk up max 8 levels
-        if parent is None:
+    node = link_tag.parent
+    for _ in range(12):
+        if node is None or node.name in (None, "[document]", "body", "html"):
             break
-        css_classes = parent.get("class", [])
-        if any(cls.startswith(ac) for ac in ancestor_classes for cls in css_classes):
-            container = parent
+        css_classes = " ".join(node.get("class", []))
+        if _CONTAINER_HINTS.search(css_classes):
+            container = node
             break
-        parent = parent.parent
+        node = node.parent
 
+    # If nothing matched, use the closest <div>/<article>/<li> ancestor (≥3 levels up)
     if container is None:
-        # Fallback: use link text and extract nothing meaningful
-        return link_tag.get_text(strip=True) or "Спектакль", "", ""
+        node = link_tag.parent
+        for _ in range(12):
+            if node is None:
+                break
+            if node.name in ("div", "article", "li", "section", "tr"):
+                # Skip containers that are too shallow (likely just a <div> wrapper)
+                depth = sum(1 for _ in link_tag.parents if _ is node)
+                if depth >= 2:
+                    container = node
+                    break
+            node = node.parent
 
-    # Extract title
+    # Absolute fallback — nothing found at all
+    if container is None:
+        logger.debug(
+            "No container found for link: %s — using link siblings scan",
+            link_tag.get("href", "")[:80],
+        )
+        return _scan_siblings_for_meta(link_tag)
+
+    # ── Strategy 2: extract title ─────────────────────────────────────────────
     title = ""
-    for sel in [
-        "afisha-item__title",
-        "afisha__title",
-        "performance__title",
-        "event__title",
-        "card__title",
-        "title",
-        "name",
-    ]:
-        elem = container.find(class_=re.compile(sel, re.I))
-        if elem:
-            title = elem.get_text(strip=True)
+
+    # 2a. Look for elements with title-hinting class names
+    _TITLE_HINTS = re.compile(r"title|name|заголовок|назв", re.I)
+    for elem in container.find_all(class_=_TITLE_HINTS):
+        text = elem.get_text(strip=True)
+        if text and text != link_tag.get_text(strip=True):
+            title = text
             break
 
-    # Extract date
+    # 2b. Look for heading tags (h1–h4) — most theatre sites put the show name there
+    if not title:
+        for tag in ("h1", "h2", "h3", "h4"):
+            elem = container.find(tag)
+            if elem:
+                text = elem.get_text(strip=True)
+                if text:
+                    title = text
+                    break
+
+    # 2c. Look for <strong> or <b> — sometimes used for the show name
+    if not title:
+        for tag in ("strong", "b"):
+            elem = container.find(tag)
+            if elem:
+                text = elem.get_text(strip=True)
+                if text and text != link_tag.get_text(strip=True):
+                    title = text
+                    break
+
+    # ── Strategy 3: extract date & time ──────────────────────────────────────
     date_str = ""
-    for sel in ["date", "afisha-item__date", "afisha__date", "event__date"]:
-        elem = container.find(class_=re.compile(sel, re.I))
-        if elem:
-            date_str = _normalize_date(elem.get_text(strip=True))
-            break
-
-    # Extract time
     time_str = ""
-    for sel in ["time", "afisha-item__time", "afisha__time", "event__time"]:
-        elem = container.find(class_=re.compile(sel, re.I))
-        if elem:
-            time_str = _normalize_time(elem.get_text(strip=True))
+
+    # 3a. Class-hinted elements
+    _DATE_HINTS = re.compile(r"date|дата|day|число", re.I)
+    _TIME_HINTS = re.compile(r"\btime\b|время|час", re.I)
+
+    for elem in container.find_all(class_=_DATE_HINTS):
+        raw = elem.get_text(strip=True)
+        if raw:
+            date_str = _normalize_date(raw)
             break
 
-    # If no date found, try datetime attributes
+    for elem in container.find_all(class_=_TIME_HINTS):
+        raw = elem.get_text(strip=True)
+        if raw:
+            time_str = _normalize_time(raw)
+            break
+
+    # 3b. <time> tag with datetime attribute
     if not date_str:
         time_elem = container.find("time")
-        if time_elem and time_elem.get("datetime"):
-            raw = time_elem["datetime"]
-            date_str, time_str = _parse_datetime_attr(raw)
+        if time_elem:
+            if time_elem.get("datetime"):
+                date_str, time_str = _parse_datetime_attr(time_elem["datetime"])
+            elif not date_str:
+                date_str = _normalize_date(time_elem.get_text(strip=True))
+
+    # 3c. Regex scan of the full container text
+    if not date_str or not time_str:
+        container_text = container.get_text(separator=" ", strip=True)
+        if not date_str:
+            date_str = _scan_date_in_text(container_text)
+        if not time_str:
+            m = re.search(r"\b(\d{1,2}:\d{2})\b", container_text)
+            if m:
+                time_str = m.group(1)
 
     return (
         title or "Спектакль",
         date_str or "—",
         time_str or "—",
     )
+
+
+def _scan_siblings_for_meta(link_tag: BeautifulSoup) -> tuple[str, str, str]:
+    """
+    Last-resort: scan the link's siblings and parent text for any useful info.
+    Returns whatever can be found, or generic placeholders.
+    """
+    title = ""
+    date_str = ""
+    time_str = ""
+
+    parent = link_tag.parent
+    if parent is None:
+        return "Спектакль", "—", "—"
+
+    for sibling in parent.children:
+        if sibling is link_tag:
+            continue
+        text = sibling.get_text(strip=True) if hasattr(sibling, "get_text") else str(sibling).strip()
+        if not text:
+            continue
+        if not title and len(text) > 4:
+            title = text
+        if not date_str:
+            date_str = _scan_date_in_text(text)
+        if not time_str:
+            m = re.search(r"\b(\d{1,2}:\d{2})\b", text)
+            if m:
+                time_str = m.group(1)
+
+    return title or "Спектакль", date_str or "—", time_str or "—"
+
+
+def _scan_date_in_text(text: str) -> str:
+    """
+    Find a date pattern in arbitrary text.
+
+    Tries (in order):
+      - DD.MM.YYYY
+      - DD месяц [YYYY]   (Russian month names)
+      - DD/MM/YYYY
+    """
+    # Numeric: 15.07.2026  or  15/07/2026
+    m = re.search(r"\b(\d{1,2})[./](\d{2})[./](\d{4})\b", text)
+    if m:
+        return f"{m.group(1).zfill(2)}.{m.group(2)}.{m.group(3)}"
+
+    # Russian month name: "15 июля 2026" or "15 июля"
+    pattern = (
+        r"\b(\d{1,2})\s+"
+        r"(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря|"
+        r"студзеня|лютага|сакавіка|красавіка|траўня|чэрвеня|ліпеня|жніўня|верасня|кастрычніка|"
+        r"лістапада|снежня)"  # Belarusian months too
+        r"(?:\s+(\d{4}))?\b"
+    )
+    import datetime as _dt
+    m = re.search(pattern, text, re.I)
+    if m:
+        day = m.group(1).zfill(2)
+        month_raw = m.group(2).lower()
+        year = m.group(3) or str(_dt.date.today().year)
+
+        # Merge Belarusian → Russian for lookup
+        _BY_MONTH = {
+            "студзеня": "01", "лютага": "02", "сакавіка": "03",
+            "красавіка": "04", "траўня": "05", "чэрвеня": "06",
+            "ліпеня": "07", "жніўня": "08", "верасня": "09",
+            "кастрычніка": "10", "лістапада": "11", "снежня": "12",
+        }
+        month = _MONTH_MAP.get(month_raw) or _BY_MONTH.get(month_raw, "")
+        if month:
+            return f"{day}.{month}.{year}"
+
+    return ""
 
 
 _MONTH_MAP: Dict[str, str] = {
