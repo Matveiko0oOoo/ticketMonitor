@@ -21,7 +21,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 
 from app.config import get_settings
 from app.handlers import control, menu
-from app.parser import build_session
+from app.parser import build_session, ensure_tce_login
 
 settings = get_settings()
 
@@ -54,6 +54,9 @@ async def main() -> None:
 
     # Shared aiohttp session — created once, closed on shutdown
     session = build_session(timeout_sec=settings.request_timeout_sec)
+
+    # Authenticate on tce.by if credentials are configured
+    await ensure_tce_login(session)
 
     # Inject session into handler context via workflow_data
     dp["session"] = session
