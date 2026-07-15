@@ -1,35 +1,32 @@
 """
 Two-stage parser:
   Stage 1 — Fetch theatre poster (afisha) via BeautifulSoup4.
-  Stage 2 — Poll the hidden tce.by JSON API for seat availability.
+  Stage 2 — Try JSON API endpoints first, fall back to HTML scraping.
 
-The tce.by widget loads seat data from:
+Available seats via JSON API:
   GET https://tce.by/tcews/get_seats.html?base={BASE_ID}&data={EVENT_ID}
-Response JSON shape:
-  {
-    "data": [
-      {"id": 1234, "pzone_id": 5, "x": 10, "y": 20, "price": 25.0, ...},
-      ...
-    ]
-  }
-An empty "data" array means no seats are available.
+  Returns: {"data": [...], "pzone": [...]}
 
-Note: Both rtbd.by and tce.by employ bot-protection (Cloudflare / Anubis PoW).
+HTML fallback searches for <td class="place zone..."> with data-cost.
+
+Note: tce.by employs Anubis PoW bot-protection.
 We counter this by:
   - Sending a realistic browser User-Agent header.
-  - Sending Referer and Accept-Language headers.
   - Using aiohttp with a shared session (keep-alive + cookie jar).
+  - Solving Anubis PoW when challenged.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import Dict, List, Optional
-from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import aiohttp
 from bs4 import BeautifulSoup
 
+from app.anubis import ensure_passed, is_anubis_page
 from app.storage import ShowInfo
 
 logger = logging.getLogger(__name__)
@@ -37,8 +34,6 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
-TCE_SEATS_API = "https://tce.by/tcews/get_seats.html"
-
 THEATRES: Dict[str, Dict[str, str]] = {
     "РТБД": {
         "afisha_url": "https://rtbd.by/afisha/",
@@ -72,6 +67,63 @@ def build_session(timeout_sec: int = 30) -> aiohttp.ClientSession:
         cookie_jar=aiohttp.CookieJar(),
         raise_for_status=False,
     )
+
+
+# ---------------------------------------------------------------------------
+# tce.by authentication
+# ---------------------------------------------------------------------------
+async def ensure_tce_login(session: aiohttp.ClientSession) -> None:
+    """Authenticate on tce.by if credentials are configured in .env."""
+    from app.config import get_settings
+    settings = get_settings()
+
+    if not settings.tce_login or not settings.tce_password:
+        return
+
+    logger.info("Authenticating on tce.by as '%s'...", settings.tce_login)
+
+    # Fetch login page to get CSRF token (if any)
+    login_page_url = "https://tce.by/login"
+    csrf_token = ""
+
+    try:
+        async with session.get(login_page_url) as resp:
+            if resp.status == 200:
+                html = await resp.text()
+                soup = BeautifulSoup(html, "html.parser")
+
+                # Look for CSRF token in common meta/form fields
+                meta = soup.find("meta", attrs={"name": re.compile(r"csrf|_token", re.I)})
+                if meta and meta.get("content"):
+                    csrf_token = meta["content"]
+
+                hidden = soup.find("input", attrs={"name": re.compile(r"csrf|_token", re.I)})
+                if hidden and hidden.get("value"):
+                    csrf_token = hidden["value"]
+    except Exception as exc:
+        logger.warning("Could not fetch login page (may not exist): %s", exc)
+
+    # Post credentials
+    form_data = {"login": settings.tce_login, "password": settings.tce_password}
+    if csrf_token:
+        form_data["_token"] = csrf_token
+
+    try:
+        async with session.post(
+            "https://tce.by/login",
+            data=form_data,
+            allow_redirects=True,
+        ) as resp:
+            if resp.status in (200, 302, 303):
+                logger.info(
+                    "tce.by login %s (HTTP %d)",
+                    "succeeded" if resp.status == 200 else "redirected",
+                    resp.status,
+                )
+            else:
+                logger.warning("tce.by login returned HTTP %d", resp.status)
+    except Exception as exc:
+        logger.error("tce.by login request failed: %s", exc)
 
 
 # ---------------------------------------------------------------------------
@@ -209,84 +261,216 @@ def _extract_show_meta(link_tag: BeautifulSoup) -> tuple[str, str, str]:
     """
     Walk up the DOM from a ticket link to extract title, date, time.
 
-    RTBD afisha cards typically look like:
-      <div class="afisha-item">
-        <div class="afisha-item__title">Название спектакля</div>
-        <div class="afisha-item__date">15 июля</div>
-        <div class="afisha-item__time">19:00</div>
-        <a href="https://tce.by/...">Купить билет</a>
-      </div>
+    Uses 4 sequential strategies, each more permissive than the last:
 
-    We try several selector patterns and fall back to text extraction.
+    Strategy 1 — CSS class hints:
+      Searches up to 12 ancestor levels for elements whose class names
+      contain afisha/event/performance/card/spectacle keywords.
+
+    Strategy 2 — Heading tags (h1–h4):
+      Inside the found container, looks for any heading tag.
+      On most theatre sites the show name IS the heading.
+
+    Strategy 3 — <time> datetime attribute:
+      Parses ISO datetime="YYYY-MM-DDTHH:MM" for exact date+time.
+
+    Strategy 4 — Regex scan of raw text:
+      Searches the full text of the container for date patterns
+      like "15 июля 2026" or "15.07.2026" and HH:MM time patterns.
+
+    This approach tolerates unknown or changing CSS class names (e.g. when
+    a site returns "Набыць квіткі" — Buy Tickets in Belarusian — as the
+    link text and the real show name lives in a sibling/ancestor node).
     """
-    # Patterns to try for ancestor container
-    ancestor_classes = [
-        "afisha-item",
-        "afisha__item",
-        "performance",
-        "event",
-        "card",
-    ]
+    # ── Strategy 1: find nearest meaningful ancestor container ────────────────
+    # Keywords that typically appear in the CSS class of a show card/block
+    _CONTAINER_HINTS = re.compile(
+        r"afisha|performance|spectacle|event|show|card|poster|schedule|item",
+        re.I,
+    )
 
     container = None
-    parent = link_tag.parent
-    for _ in range(8):  # walk up max 8 levels
-        if parent is None:
+    node = link_tag.parent
+    for _ in range(12):
+        if node is None or node.name in (None, "[document]", "body", "html"):
             break
-        css_classes = parent.get("class", [])
-        if any(cls.startswith(ac) for ac in ancestor_classes for cls in css_classes):
-            container = parent
+        css_classes = " ".join(node.get("class", []))
+        if _CONTAINER_HINTS.search(css_classes):
+            container = node
             break
-        parent = parent.parent
+        node = node.parent
 
+    # If nothing matched, use the closest <div>/<article>/<li> ancestor (≥3 levels up)
     if container is None:
-        # Fallback: use link text and extract nothing meaningful
-        return link_tag.get_text(strip=True) or "Спектакль", "", ""
+        node = link_tag.parent
+        for _ in range(12):
+            if node is None:
+                break
+            if node.name in ("div", "article", "li", "section", "tr"):
+                # Skip containers that are too shallow (likely just a <div> wrapper)
+                depth = sum(1 for _ in link_tag.parents if _ is node)
+                if depth >= 2:
+                    container = node
+                    break
+            node = node.parent
 
-    # Extract title
+    # Absolute fallback — nothing found at all
+    if container is None:
+        logger.debug(
+            "No container found for link: %s — using link siblings scan",
+            link_tag.get("href", "")[:80],
+        )
+        return _scan_siblings_for_meta(link_tag)
+
+    # ── Strategy 2: extract title ─────────────────────────────────────────────
     title = ""
-    for sel in [
-        "afisha-item__title",
-        "afisha__title",
-        "performance__title",
-        "event__title",
-        "card__title",
-        "title",
-        "name",
-    ]:
-        elem = container.find(class_=re.compile(sel, re.I))
-        if elem:
-            title = elem.get_text(strip=True)
+
+    # 2a. Look for elements with title-hinting class names
+    _TITLE_HINTS = re.compile(r"title|name|заголовок|назв", re.I)
+    for elem in container.find_all(class_=_TITLE_HINTS):
+        text = elem.get_text(strip=True)
+        if text and text != link_tag.get_text(strip=True):
+            title = text
             break
 
-    # Extract date
+    # 2b. Look for heading tags (h1–h4) — most theatre sites put the show name there
+    if not title:
+        for tag in ("h1", "h2", "h3", "h4"):
+            elem = container.find(tag)
+            if elem:
+                text = elem.get_text(strip=True)
+                if text:
+                    title = text
+                    break
+
+    # 2c. Look for <strong> or <b> — sometimes used for the show name
+    if not title:
+        for tag in ("strong", "b"):
+            elem = container.find(tag)
+            if elem:
+                text = elem.get_text(strip=True)
+                if text and text != link_tag.get_text(strip=True):
+                    title = text
+                    break
+
+    # ── Strategy 3: extract date & time ──────────────────────────────────────
     date_str = ""
-    for sel in ["date", "afisha-item__date", "afisha__date", "event__date"]:
-        elem = container.find(class_=re.compile(sel, re.I))
-        if elem:
-            date_str = _normalize_date(elem.get_text(strip=True))
-            break
-
-    # Extract time
     time_str = ""
-    for sel in ["time", "afisha-item__time", "afisha__time", "event__time"]:
-        elem = container.find(class_=re.compile(sel, re.I))
-        if elem:
-            time_str = _normalize_time(elem.get_text(strip=True))
+
+    # 3a. Class-hinted elements
+    _DATE_HINTS = re.compile(r"date|дата|day|число", re.I)
+    _TIME_HINTS = re.compile(r"\btime\b|время|час", re.I)
+
+    for elem in container.find_all(class_=_DATE_HINTS):
+        raw = elem.get_text(strip=True)
+        if raw:
+            date_str = _normalize_date(raw)
             break
 
-    # If no date found, try datetime attributes
+    for elem in container.find_all(class_=_TIME_HINTS):
+        raw = elem.get_text(strip=True)
+        if raw:
+            time_str = _normalize_time(raw)
+            break
+
+    # 3b. <time> tag with datetime attribute
     if not date_str:
         time_elem = container.find("time")
-        if time_elem and time_elem.get("datetime"):
-            raw = time_elem["datetime"]
-            date_str, time_str = _parse_datetime_attr(raw)
+        if time_elem:
+            if time_elem.get("datetime"):
+                date_str, time_str = _parse_datetime_attr(time_elem["datetime"])
+            elif not date_str:
+                date_str = _normalize_date(time_elem.get_text(strip=True))
+
+    # 3c. Regex scan of the full container text
+    if not date_str or not time_str:
+        container_text = container.get_text(separator=" ", strip=True)
+        if not date_str:
+            date_str = _scan_date_in_text(container_text)
+        if not time_str:
+            m = re.search(r"\b(\d{1,2}:\d{2})\b", container_text)
+            if m:
+                time_str = m.group(1)
 
     return (
         title or "Спектакль",
         date_str or "—",
         time_str or "—",
     )
+
+
+def _scan_siblings_for_meta(link_tag: BeautifulSoup) -> tuple[str, str, str]:
+    """
+    Last-resort: scan the link's siblings and parent text for any useful info.
+    Returns whatever can be found, or generic placeholders.
+    """
+    title = ""
+    date_str = ""
+    time_str = ""
+
+    parent = link_tag.parent
+    if parent is None:
+        return "Спектакль", "—", "—"
+
+    for sibling in parent.children:
+        if sibling is link_tag:
+            continue
+        text = sibling.get_text(strip=True) if hasattr(sibling, "get_text") else str(sibling).strip()
+        if not text:
+            continue
+        if not title and len(text) > 4:
+            title = text
+        if not date_str:
+            date_str = _scan_date_in_text(text)
+        if not time_str:
+            m = re.search(r"\b(\d{1,2}:\d{2})\b", text)
+            if m:
+                time_str = m.group(1)
+
+    return title or "Спектакль", date_str or "—", time_str or "—"
+
+
+def _scan_date_in_text(text: str) -> str:
+    """
+    Find a date pattern in arbitrary text.
+
+    Tries (in order):
+      - DD.MM.YYYY
+      - DD месяц [YYYY]   (Russian month names)
+      - DD/MM/YYYY
+    """
+    # Numeric: 15.07.2026  or  15/07/2026
+    m = re.search(r"\b(\d{1,2})[./](\d{2})[./](\d{4})\b", text)
+    if m:
+        return f"{m.group(1).zfill(2)}.{m.group(2)}.{m.group(3)}"
+
+    # Russian month name: "15 июля 2026" or "15 июля"
+    pattern = (
+        r"\b(\d{1,2})\s+"
+        r"(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря|"
+        r"студзеня|лютага|сакавіка|красавіка|траўня|чэрвеня|ліпеня|жніўня|верасня|кастрычніка|"
+        r"лістапада|снежня)"  # Belarusian months too
+        r"(?:\s+(\d{4}))?\b"
+    )
+    import datetime as _dt
+    m = re.search(pattern, text, re.I)
+    if m:
+        day = m.group(1).zfill(2)
+        month_raw = m.group(2).lower()
+        year = m.group(3) or str(_dt.date.today().year)
+
+        # Merge Belarusian → Russian for lookup
+        _BY_MONTH = {
+            "студзеня": "01", "лютага": "02", "сакавіка": "03",
+            "красавіка": "04", "траўня": "05", "чэрвеня": "06",
+            "ліпеня": "07", "жніўня": "08", "верасня": "09",
+            "кастрычніка": "10", "лістапада": "11", "снежня": "12",
+        }
+        month = _MONTH_MAP.get(month_raw) or _BY_MONTH.get(month_raw, "")
+        if month:
+            return f"{day}.{month}.{year}"
+
+    return ""
 
 
 _MONTH_MAP: Dict[str, str] = {
@@ -338,72 +522,305 @@ def _parse_datetime_attr(raw: str) -> tuple[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# Stage 2: Poll tce.by seats JSON API
+# Stage 2: Fetch seats from tce.by
 # ---------------------------------------------------------------------------
+
+_TCE_API_URLS = [
+    "https://tce.by/tcews/get_seats.html",
+    "https://tce.by/tcews/get_seats",
+    "https://tce.by/api/v1/seats",
+    "https://tce.by/api/seats",
+]
+
+_TCE_INDEX_API = "https://tce.by/index.php"
+
+
+async def _fetch_tickets_via_index(
+    session: aiohttp.ClientSession,
+    show: ShowInfo,
+) -> Optional[List[dict]]:
+    """
+    Fetch seat data via main.js API: index.php?view=shows&action=ticket&kind=json
+
+    Returns list of seat dicts with price/zone filled in.
+    """
+    params = urlencode({
+        "view": "shows",
+        "action": "ticket",
+        "kind": "json",
+        "base": show.base_id,
+        "data": show.event_id,
+    })
+    url = f"{_TCE_INDEX_API}?{params}"
+    headers = {
+        "Referer": show.buy_url,
+        "Accept": "application/json, text/plain, */*",
+        "X-Requested-With": "XMLHttpRequest",
+    }
+
+    payload = await _fetch_json_api(session, url, headers)
+    if payload is None:
+        return None
+    if not payload.get("success"):
+        return None
+
+    tickets: List[dict] = payload.get("data", [])
+    if not tickets:
+        return None
+
+    # Collect unique zone IDs
+    zone_ids = sorted({str(t["pzone_id"]) for t in tickets if "pzone_id" in t})
+    zone_map: Dict[str, dict] = {}
+
+    if zone_ids:
+        zone_params = urlencode({
+            "view": "shows",
+            "action": "zone",
+            "kind": "json",
+            "base": show.base_id,
+            "data": ",".join(zone_ids),
+        })
+        zone_url = f"{_TCE_INDEX_API}?{zone_params}"
+        zone_payload = await _fetch_json_api(session, zone_url, headers)
+        if zone_payload and zone_payload.get("success"):
+            for z in zone_payload.get("data", []):
+                zid = str(z.get("id", ""))
+                zone_map[zid] = z
+
+    seats: List[dict] = []
+    for t in tickets:
+        zid = str(t.get("pzone_id", ""))
+        zone = zone_map.get(zid, {})
+        try:
+            price = float(zone.get("cost", 0))
+        except (ValueError, TypeError):
+            price = 0.0
+        zone_name = zone.get("name", "—")
+        seats.append({
+            "price": price,
+            "zone": zone_name,
+            "id": str(t.get("id", "")),
+            "seat_number": f"ряд {t.get('y','')} место {t.get('x','')}",
+        })
+
+    return seats
+
+
+async def _ensure_tce_session(
+    session: aiohttp.ClientSession,
+    show_url: str,
+) -> bool:
+    """
+    Ensure the session can access tce.by without Anubis challenge.
+
+    Fetches the actual show URL to trigger Anubis, solves PoW if needed,
+    then returns True once the cookie is set.
+    """
+    headers = {
+        "Referer": "https://rtbd.by/",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    }
+
+    try:
+        async with session.get(show_url, headers=headers) as resp:
+            html = await resp.text()
+    except Exception:
+        return False
+
+    if not is_anubis_page(html):
+        return True
+
+    logger.info("Solving Anubis PoW for %s ...", show_url)
+    return await ensure_passed(session, show_url)
+
+
+async def _fetch_json_api(
+    session: aiohttp.ClientSession,
+    url: str,
+    headers: dict,
+) -> Optional[dict]:
+    """Make a GET request, return parsed JSON or None."""
+    try:
+        resp = await session.get(url, headers=headers)
+    except (aiohttp.ClientError, TimeoutError):
+        return None
+    if resp.status != 200:
+        return None
+    text = await resp.text()
+    if is_anubis_page(text):
+        return None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return None
+
+
 async def fetch_seats(
     session: aiohttp.ClientSession,
     show: ShowInfo,
 ) -> Optional[List[dict]]:
     """
-    Query the tce.by hidden seats API for a given show.
+    Fetch seat availability for a show.
 
-    Returns:
-        List of seat dicts if available (may be empty list → no seats).
-        None on network/parsing errors.
-
-    API endpoint (reverse-engineered from tce.by widget JS):
-      GET https://tce.by/tcews/get_seats.html?base={BASE_ID}&data={EVENT_ID}
-
-    Response JSON:
-      {
-        "data": [ {"id": ..., "pzone_id": ..., "x": ..., "y": ..., "price": ...} ],
-        "pzone": [ {"id": ..., "name": ..., "price": ...} ]
-      }
+    Strategy:
+      0. Pre-warm: solve Anubis PoW via whitelisted shows.html path.
+      1. Try known JSON API endpoints (cookie already set from step 0).
+      2. If all APIs fail, fall back to HTML scraping of shows.html.
     """
-    params = {"base": show.base_id, "data": show.event_id}
-    url = f"{TCE_SEATS_API}?{urlencode(params)}"
+    # ── Step 0: ensure Anubis cookie is set using the actual show URL ────────
+    await _ensure_tce_session(session, show.buy_url)
 
-    logger.debug("Polling seats: %s", url)
+    params = urlencode({"base": show.base_id, "data": show.event_id})
+    json_headers = {
+        "Referer": show.buy_url,
+        "Accept": "application/json, text/plain, */*",
+        "X-Requested-With": "XMLHttpRequest",
+    }
+
+    # ── Step 1: try the main.js API (index.php?view=shows&action=ticket) ────
+    logger.info("Trying main.js ticket API (index.php)...")
+    seats = await _fetch_tickets_via_index(session, show)
+    if seats is not None and len(seats) > 0:
+        logger.info("main.js API returned %d seats for event_id=%s", len(seats), show.event_id)
+        return seats
+    if seats is not None:
+        logger.info("main.js API returned 0 seats (sold out?) for event_id=%s", show.event_id)
+        return []
+
+    # ── Step 2: try old JSON API endpoints (legacy) ─────────────────────────
+    params = urlencode({"base": show.base_id, "data": show.event_id})
+    json_headers = {
+        "Referer": show.buy_url,
+        "Accept": "application/json, text/plain, */*",
+        "X-Requested-With": "XMLHttpRequest",
+    }
+    for api_base in _TCE_API_URLS:
+        api_url = f"{api_base}?{params}"
+        logger.info("Trying JSON API: %s", api_url)
+        payload = await _fetch_json_api(session, api_url, json_headers)
+        if payload is None:
+            continue
+        seats = payload.get("data", [])
+        pzones: List[dict] = payload.get("pzone", [])
+        pzone_price_map: Dict[str, float] = {
+            str(pz.get("id", "")): float(pz.get("price", 0))
+            for pz in pzones
+        }
+        for seat in seats:
+            pz_id = str(seat.get("pzone_id", ""))
+            if pz_id in pzone_price_map:
+                seat.setdefault("price", pzone_price_map[pz_id])
+        logger.info("JSON API returned %d seats for event_id=%s", len(seats), show.event_id)
+        return seats
+
+    # ── Step 2: HTML scraping fallback ───────────────────────────────────────
+    logger.info("All JSON APIs failed — falling back to HTML scraping")
+    url = show.buy_url
+    headers = {
+        "Referer": "https://rtbd.by/",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    }
 
     try:
-        async with session.get(
-            url,
-            headers={
-                "Referer": show.buy_url,
-                "Accept": "application/json, text/plain, */*",
-                "X-Requested-With": "XMLHttpRequest",
-            },
-        ) as resp:
-            if resp.status != 200:
-                logger.warning(
-                    "Seats API returned HTTP %d for event_id=%s",
-                    resp.status, show.event_id,
-                )
-                return None
-
-            try:
-                payload = await resp.json(content_type=None)
-            except Exception as exc:
-                # May return HTML on bot-detection; log and return None
-                text = await resp.text()
-                logger.warning(
-                    "Failed to decode seats JSON for event_id=%s: %s | body[:200]=%s",
-                    show.event_id, exc, text[:200],
-                )
-                return None
-
-    except aiohttp.ClientError as exc:
-        logger.error("ClientError polling seats event_id=%s: %s", show.event_id, exc)
-        return None
-    except TimeoutError as exc:
-        logger.error("Timeout polling seats event_id=%s: %s", show.event_id, exc)
+        resp = await session.get(url, headers=headers)
+    except (aiohttp.ClientError, TimeoutError) as exc:
+        logger.error("Error fetching show page event_id=%s: %s", show.event_id, exc)
         return None
 
-    seats: List[dict] = payload.get("data", [])
-    pzones: List[dict] = payload.get("pzone", [])
+    if resp.status != 200:
+        return None
 
-    # Attach price-zone info to each seat for richer notifications
-    pzone_price_map: Dict[str, float] = {
+    html = await resp.text()
+
+    if is_anubis_page(html):
+        return None
+
+    # Save HTML for debugging + discover JS widget API URL
+    soup = BeautifulSoup(html, "html.parser")
+    if "/tmp/show_page.html" not in str(html):
+        try:
+            with open("/tmp/show_page.html", "w", encoding="utf-8") as f:
+                f.write(html)
+        except OSError:
+            pass
+
+    # Parse seat data from HTML (may be empty if JS hasn't rendered yet)
+    seats = _parse_seats_from_html(html)
+    if seats:
+        return seats
+
+    # Try to discover the API URL from page scripts
+    api_url = await _discover_api_from_scripts(session, soup, show)
+    if api_url:
+        logger.info("Discovered API URL from page scripts: %s", api_url)
+        json_headers = {
+            "Referer": show.buy_url,
+            "Accept": "application/json, text/plain, */*",
+            "X-Requested-With": "XMLHttpRequest",
+        }
+        payload = await _fetch_json_api(session, api_url, json_headers)
+        if payload:
+            seats = _process_seats_payload(payload)
+            if seats:
+                return seats
+
+    logger.info("No available seats found on show page")
+    return []
+
+
+async def _discover_api_from_scripts(
+    session: aiohttp.ClientSession,
+    soup: BeautifulSoup,
+    show: ShowInfo,
+) -> Optional[str]:
+    """Fetch page's JS files and search for API endpoint patterns."""
+    script_srcs = [
+        s.get("src") for s in soup.find_all("script")
+        if s.get("src")
+    ]
+    if script_srcs:
+        logger.info("Checking %d script sources for API URL...", len(script_srcs))
+
+    for src in script_srcs:
+        if not src.startswith("http"):
+            parsed = urlparse(show.buy_url)
+            src = f"{parsed.scheme}://{parsed.netloc}{src}" if src.startswith("/") else src
+
+        try:
+            async with session.get(src) as resp:
+                if resp.status != 200:
+                    continue
+                js_text = await resp.text()
+        except Exception:
+            continue
+
+        # Search for patterns like "get_seats", "fetch(", "api/", "/tcews/"
+        patterns = [
+            r'(https?://[^"\'\s]*get_seats[^"\'\s]*)',
+            r'["\'](/tcews/[^"\']*)["\']',
+            r'["\'](/api/[^"\']*)["\']',
+            r'fetch\(["\']([^"\']+)["\']',
+            r'axios\.(?:get|post)\(["\']([^"\']+)["\']',
+            r'\burl\s*:\s*["\']([^"\']*seats[^"\']*)["\']',
+        ]
+        for pattern in patterns:
+            matches = re.findall(pattern, js_text)
+            for match in matches:
+                url = match if match.startswith("http") else f"https://tce.by{match}"
+                if "seats" in url.lower():
+                    params = urlencode({"base": show.base_id, "data": show.event_id})
+                    logger.info("Found candidate API URL in script: %s", url)
+                    return f"{url}?{params}" if "?" not in url else f"{url}&{params}"
+    return None
+
+
+def _process_seats_payload(payload: dict) -> Optional[List[dict]]:
+    """Convert JSON API payload to seat list matching notification format."""
+    seats = payload.get("data", [])
+    pzones = payload.get("pzone", [])
+    if not seats:
+        return None
+    pzone_price_map = {
         str(pz.get("id", "")): float(pz.get("price", 0))
         for pz in pzones
     }
@@ -411,12 +828,75 @@ async def fetch_seats(
         pz_id = str(seat.get("pzone_id", ""))
         if pz_id in pzone_price_map:
             seat.setdefault("price", pzone_price_map[pz_id])
-
-    logger.debug(
-        "Seats result for event_id=%s: %d seats found",
-        show.event_id, len(seats),
-    )
     return seats
+
+
+def _parse_seats_from_html(html: str) -> Optional[List[dict]]:
+    """Parse available seats from show page HTML.
+
+    Strategy:
+      1. Look for <td class="place zone..."> with data-cost (available seats).
+      2. If none found, search <script> tags for embedded JSON (seating data).
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    seats: List[dict] = []
+
+    # ── Strategy 1: parsed <td> elements (static or after JS render) ────────
+    for td in soup.find_all("td", class_=True):
+        classes = " ".join(td.get("class", []))
+        if "place" not in classes:
+            continue
+
+        has_zone = any(c.startswith("zone") for c in td.get("class", []))
+        if not has_zone:
+            continue
+
+        cost_raw = td.get("data-cost")
+        if cost_raw is None:
+            continue
+
+        try:
+            price = float(cost_raw)
+        except (ValueError, TypeError):
+            continue
+
+        zone_name = td.get("data-name", "").strip()
+        seat_id = td.get("id", "")
+        seat_number = td.get_text(strip=True)
+
+        seats.append({
+            "price": price,
+            "zone": zone_name,
+            "id": seat_id,
+            "seat_number": seat_number,
+        })
+
+    if seats:
+        logger.info("Found %d available seats via HTML parsing", len(seats))
+        return seats
+
+    # ── Strategy 2: embedded JSON in <script> tags ──────────────────────────
+    for script in soup.find_all("script"):
+        script_text = script.string or ""
+        if "get_seats" in script_text or "places" in script_text.lower():
+            # Look for JSON-like patterns with pricing info
+            price_matches = re.finditer(
+                r'data-cost["\']\s*:\s*["\']?(\d+\.?\d*)["\']?',
+                script_text,
+            )
+            for m in price_matches:
+                try:
+                    price = float(m.group(1))
+                    seats.append({"price": price, "zone": "—", "id": "", "seat_number": ""})
+                except ValueError:
+                    continue
+            if seats:
+                logger.info("Found %d seats via embedded script data", len(seats))
+                return seats
+
+    logger.info("No available seats found on show page")
+    logger.debug("HTML preview (first 1500 chars): %s", html[:1500])
+    return []
 
 
 def build_notification_text(show: ShowInfo, seats: List[dict]) -> str:

@@ -130,6 +130,9 @@ async def _monitor_loop(
         monitor.task_id, show.title, show.event_id, interval,
     )
 
+    # Initial delay before first check — page may still be loading
+    await asyncio.sleep(10)
+
     while monitor.active:
         try:
             seats = await fetch_seats(session=session, show=show)

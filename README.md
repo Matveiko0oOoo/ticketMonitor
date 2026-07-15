@@ -54,7 +54,7 @@ docker compose up -d --build
 ### 3. Просмотр логов
 
 ```bash
-docker compose logs -f ticket-monitor
+docker logs -f ticket-monitor
 ```
 
 ### 4. Остановка

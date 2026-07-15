@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html>
+    <head>
+        <title>Билетный Центр: мероприятие Тэсты для дарослых (16+)</title>
+        <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <link rel="stylesheet" type="text/css" href="./css/styles.css"/>
+        <link rel="stylesheet" type="text/css" href="./css/tables.css"/>
+<style>#main_menu ul {
+  background-color: #0B3F73;
+  }
+#main_menu li a {
+  background-color: #0B3F73;
+  }
+
+#main_menu li > a:hover, #main_menu ul li:hover > a {
+  background-color: #FFEEB1;
+  color: #0B3F73 !important;
+  text-decoration: none;
+}
+
+#main_menu a.important {
+  background-color: #FFEEB1;
+  color: #0B3F73;
+  font-family: 'Roboto', sans serif !important;
+}
+
+#main_menu a.important:hover {
+  background-color: #0B3F73 !important;
+  color: #fff !important;
+}
+#main_menu li > a, #main_menu ul li > a {
+font-family: Roboto;
+}
+
+#main_menu > ul > li > a {
+  color: #fff;
+}
+#main_menu li ul form table {
+  background-color: #0B3F73;
+}
+#main_menu li:hover li a {
+  background: #0B3F73;
+}
+
+h1 {
+  font-size: 2em;
+  font-weight: 500;
+  line-height: 2em;
+  color: #0B3F73;
+  border-bottom: 1px solid #B0BED9;
+  font-family: Roboto;
+  text-align: center;
+  background-color: #fff !important;
+  background-image: none !important;
+} 
+  
+h2 {
+  font-family: 'Roboto', sans-serif;
+  font-size: 1.3em;
+  margin-bottom: 0.3em;
+  color: #0B3F73;
+  text-align: center;
+}
+
+#legend {
+  font-family: 'Roboto';
+  margin: 20px auto !important;
+}
+
+#server, #expiry, #booking {
+  font-family: 'Roboto';
+  font-style: normal !important;
+  margin: 0 33% !important;
+  color: #0B3F73;
+}
+
+#myHall {
+  border-collapse: collapse;
+  border-spacing: 0px;
+  margin: auto;
+  margin: 30px auto !important;
+  font-family: 'Roboto';
+  }
+  
+td {
+  padding: 7px;
+  border-radius: 100px;
+  font-family: 'Roboto';
+  }
+  
+td.text {
+    background-color: #FFEEB1 !important;
+    color: #0B3F73 !important;;
+}  
+  
+td.row {
+    background-color: #FFEEB1 !important;
+    color: #0B3F73 !important;
+    border-radius: 100% !important;
+}
+  
+#myHall td.row {
+  border-radius: 50%;
+  color: #0B3F73;
+  background: #FFEEB1;
+}
+
+#myHall td.text {
+  color: #0B3F73;
+  background-color: #FFEEB1;
+  border-radius: 0;
+}
+</style>        <script src="./js/main.js"></script>
+        <script>
+var skey = '';
+var bkid = '';
+var argm = 'https://rtbd.by/karystalnickae-pagadnenne/';
+var tlim = 6;
+var serv = 1.0000;
+var dmax = new Date('2026-09-14T19:00');
+var dmin = new Date();
+var dexp = false;
+if (dmax.getTime() >= dmin.getTime()) {
+  dmax.setDate(dmax.getDate() - 1);
+  dmin.setDate(dmin.getDate() + 0.0000);
+  dexp = new Date(Math.max(Math.min(dmax.getTime(), dmin.getTime()), new Date().getTime()));
+}
+
+function checkUser() {
+  let e = document.getElementById('expiry');
+  if (!dexp) {
+    e.textContent = 'Продажа билетов на данное мероприятие прекращена';
+    return false;
+  }
+  let s = getRussianDate(dexp);
+  if (UserData) {
+    if (UserData.group_id < 4) {
+      e.textContent = `Если Вы закажете билеты сейчас, то Ваш заказ будет действовать по ${s} включительно.`;
+    } else if (UserData.group_id === 4) {
+      e.textContent = 'Выберите места, которые вы хотите снять с продажи.';
+    }
+  } else {
+    e.textContent = 'Чтобы заказать билет, надо зарегистрироваться или войти в систему под своим логином.';
+  }
+  if (dexp.getTime() < dmin.getTime()) {
+       //e.innerHTML = 'Бронирование билетов на это мероприятие прекращено.';
+  }
+}
+
+DefRetFunc = checkUser;
+
+window.addEventListener('load', function() {
+  skey = `RTY0QjMwMDYtNzBENS00MzQ4LUI0RjEtRUQ3RTE0QUVDQTJB`;
+  bkid = `3198`;
+  if (dexp) {
+    setTagsHandler(getTags("#reload"), "click", function () {
+      doRequest('shows', 'ticket', `&base=${skey}&data=${bkid}`, loadTickets, 'json', 'get');
+    })[0].click();
+  }
+});
+        </script>
+    </head>
+    <body>
+        <div id="main_menu">
+            <ul>
+                <li><a class="important" href="help.html">Справка</a></li>
+                <li id="regs_menu" class="last">&nbsp;</li>
+                <li id="user_menu" class="last">&nbsp;</li>
+            </ul>
+        </div>
+        <div id="loading"></div>
+        <h1>Тэсты для дарослых (16+)</h1>
+        <h2>Начало <span>14.09.2026</span> в <span>19:00</span> на площадке Рэспублiканскi тэатр беларускай драматургii по адресу г. Мінск, вул. Крапоткіна, 44</h2>
+        <div id="server" style="font-style: italic">Продавец: <a href='https://rtbd.by/kvitki/' target='_blank'>rtbd.by</a> (спектакли РТБД)</div>
+        <table id="legend"><tbody></tbody></table>
+        <div id="expiry"></div>
+        <div id ="booking">О способах оплаты и местах приобретения билетов можно узнать по <a href="https://rtbd.by/kvitki/" target="_blank">этой ссылке</a></div>
+        <div id="custom_data"></div>
+        <div id="basket"></div>
+        <table id="myHall" class="notranslate">
+            <tbody>
+                <tr>
+<td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+                </tr>
+                <tr>
+<td></td><td></td><td></td><td></td><td></td><td></td><td></td><td class="text" data-col="" data-row=""></td><td class="text" data-col="" data-row=""></td><td class="text" data-col="" data-row=""></td><td class="text" data-col="" data-row=""></td><td class="text" data-col="" data-row=""></td><td class="text" data-col="" data-row=""></td><td class="text" data-col="" data-row=""></td><td class="text" data-col="" data-row="С">С</td><td class="text" data-col="" data-row="Ц">Ц</td><td class="text" data-col="" data-row="Э">Э</td><td class="text" data-col="" data-row="Н">Н</td><td class="text" data-col="" data-row="А">А</td><td class="text" data-col="" data-row=""></td><td class="text" data-col="" data-row=""></td><td class="text" data-col="" data-row=""></td><td class="text" data-col="" data-row=""></td><td class="text" data-col="" data-row=""></td><td class="text" data-col="" data-row=""></td><td class="text" data-col="" data-row=""></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+                </tr>
+                <tr>
+<td class="text" data-col="" data-row=""></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td class="text" data-col="" data-row=""></td>
+                </tr>
+                <tr>
+<td></td><td></td><td></td><td></td><td></td><td class="place" data-col="20" data-row="1">20</td><td class="place" data-col="19" data-row="1">19</td><td class="place" data-col="18" data-row="1">18</td><td class="place" data-col="17" data-row="1">17</td><td class="place" data-col="16" data-row="1">16</td><td class="place" data-col="15" data-row="1">15</td><td class="place" data-col="14" data-row="1">14</td><td class="place" data-col="13" data-row="1">13</td><td class="place" data-col="12" data-row="1">12</td><td class="place" data-col="11" data-row="1">11</td><td></td><td class="row" data-col="" data-row="1">1</td><td></td><td class="place" data-col="10" data-row="1">10</td><td class="place" data-col="9" data-row="1">9</td><td class="place" data-col="8" data-row="1">8</td><td class="place" data-col="7" data-row="1">7</td><td class="place" data-col="6" data-row="1">6</td><td class="place" data-col="5" data-row="1">5</td><td class="place" data-col="4" data-row="1">4</td><td class="place" data-col="3" data-row="1">3</td><td class="place" data-col="2" data-row="1">2</td><td class="place" data-col="1" data-row="1">1</td><td></td><td></td><td></td><td></td><td></td>
+                </tr>
+                <tr>
+<td></td><td></td><td class="place" data-col="26" data-row="2">26</td><td class="place" data-col="25" data-row="2">25</td><td class="place" data-col="24" data-row="2">24</td><td class="place" data-col="23" data-row="2">23</td><td class="place" data-col="22" data-row="2">22</td><td class="place" data-col="21" data-row="2">21</td><td class="place" data-col="20" data-row="2">20</td><td class="place" data-col="19" data-row="2">19</td><td class="place" data-col="18" data-row="2">18</td><td class="place" data-col="17" data-row="2">17</td><td class="place" data-col="16" data-row="2">16</td><td class="place" data-col="15" data-row="2">15</td><td class="place" data-col="14" data-row="2">14</td><td></td><td class="row" data-col="" data-row="2">2</td><td></td><td class="place" data-col="13" data-row="2">13</td><td class="place" data-col="12" data-row="2">12</td><td class="place" data-col="11" data-row="2">11</td><td class="place" data-col="10" data-row="2">10</td><td class="place" data-col="9" data-row="2">9</td><td class="place" data-col="8" data-row="2">8</td><td class="place" data-col="7" data-row="2">7</td><td class="place" data-col="6" data-row="2">6</td><td class="place" data-col="5" data-row="2">5</td><td class="place" data-col="4" data-row="2">4</td><td class="place" data-col="3" data-row="2">3</td><td class="place" data-col="2" data-row="2">2</td><td class="place" data-col="1" data-row="2">1</td><td></td><td></td>
+                </tr>
+                <tr>
+<td></td><td class="place" data-col="24" data-row="3">24</td><td class="place" data-col="23" data-row="3">23</td><td class="place" data-col="22" data-row="3">22</td><td class="place" data-col="21" data-row="3">21</td><td class="place" data-col="20" data-row="3">20</td><td class="place" data-col="19" data-row="3">19</td><td class="place" data-col="18" data-row="3">18</td><td class="place" data-col="17" data-row="3">17</td><td class="place" data-col="16" data-row="3">16</td><td class="place" data-col="15" data-row="3">15</td><td class="place" data-col="14" data-row="3">14</td><td class="place" data-col="13" data-row="3">13</td><td class="place" data-col="304" data-row="3">304</td><td class="place" data-col="303" data-row="3">303</td><td></td><td class="row" data-col="" data-row="3">3</td><td></td><td class="place" data-col="302" data-row="3">302</td><td class="place" data-col="301" data-row="3">301</td><td class="place" data-col="12" data-row="3">12</td><td class="place" data-col="11" data-row="3">11</td><td class="place" data-col="10" data-row="3">10</td><td class="place" data-col="9" data-row="3">9</td><td class="place" data-col="8" data-row="3">8</td><td class="place" data-col="7" data-row="3">7</td><td class="place" data-col="6" data-row="3">6</td><td class="place" data-col="5" data-row="3">5</td><td class="place" data-col="4" data-row="3">4</td><td class="place" data-col="3" data-row="3">3</td><td class="place" data-col="2" data-row="3">2</td><td class="place" data-col="1" data-row="3">1</td><td></td>
+                </tr>
+                <tr>
+<td></td><td class="place" data-col="28" data-row="4">28</td><td class="place" data-col="27" data-row="4">27</td><td class="place" data-col="26" data-row="4">26</td><td class="place" data-col="25" data-row="4">25</td><td class="place" data-col="24" data-row="4">24</td><td class="place" data-col="23" data-row="4">23</td><td class="place" data-col="22" data-row="4">22</td><td class="place" data-col="21" data-row="4">21</td><td class="place" data-col="20" data-row="4">20</td><td class="place" data-col="19" data-row="4">19</td><td class="place" data-col="18" data-row="4">18</td><td class="place" data-col="17" data-row="4">17</td><td class="place" data-col="16" data-row="4">16</td><td class="place" data-col="15" data-row="4">15</td><td></td><td class="row" data-col="" data-row="4">4</td><td></td><td class="place" data-col="14" data-row="4">14</td><td class="place" data-col="13" data-row="4">13</td><td class="place" data-col="12" data-row="4">12</td><td class="place" data-col="11" data-row="4">11</td><td class="place" data-col="10" data-row="4">10</td><td class="place" data-col="9" data-row="4">9</td><td class="place" data-col="8" data-row="4">8</td><td class="place" data-col="7" data-row="4">7</td><td class="place" data-col="6" data-row="4">6</td><td class="place" data-col="5" data-row="4">5</td><td class="place" data-col="4" data-row="4">4</td><td class="place" data-col="3" data-row="4">3</td><td class="place" data-col="2" data-row="4">2</td><td class="place" data-col="1" data-row="4">1</td><td></td>
+                </tr>
+                <tr>
+<td></td><td class="place" data-col="28" data-row="5">28</td><td class="place" data-col="27" data-row="5">27</td><td class="place" data-col="26" data-row="5">26</td><td class="place" data-col="25" data-row="5">25</td><td class="place" data-col="24" data-row="5">24</td><td class="place" data-col="23" data-row="5">23</td><td class="place" data-col="22" data-row="5">22</td><td class="place" data-col="21" data-row="5">21</td><td class="place" data-col="20" data-row="5">20</td><td class="place" data-col="19" data-row="5">19</td><td class="place" data-col="18" data-row="5">18</td><td class="place" data-col="17" data-row="5">17</td><td class="place" data-col="16" data-row="5">16</td><td class="place" data-col="15" data-row="5">15</td><td></td><td class="row" data-col="" data-row="5">5</td><td></td><td class="place" data-col="14" data-row="5">14</td><td class="place" data-col="13" data-row="5">13</td><td class="place" data-col="12" data-row="5">12</td><td class="place" data-col="11" data-row="5">11</td><td class="place" data-col="10" data-row="5">10</td><td class="place" data-col="9" data-row="5">9</td><td class="place" data-col="8" data-row="5">8</td><td class="place" data-col="7" data-row="5">7</td><td class="place" data-col="6" data-row="5">6</td><td class="place" data-col="5" data-row="5">5</td><td class="place" data-col="4" data-row="5">4</td><td class="place" data-col="3" data-row="5">3</td><td class="place" data-col="2" data-row="5">2</td><td class="place" data-col="1" data-row="5">1</td><td></td>
+                </tr>
+                <tr>
+<td></td><td class="place" data-col="28" data-row="6">28</td><td class="place" data-col="27" data-row="6">27</td><td class="place" data-col="26" data-row="6">26</td><td class="place" data-col="25" data-row="6">25</td><td class="place" data-col="24" data-row="6">24</td><td class="place" data-col="23" data-row="6">23</td><td class="place" data-col="22" data-row="6">22</td><td class="place" data-col="21" data-row="6">21</td><td class="place" data-col="20" data-row="6">20</td><td class="place" data-col="19" data-row="6">19</td><td class="place" data-col="18" data-row="6">18</td><td class="place" data-col="17" data-row="6">17</td><td class="place" data-col="16" data-row="6">16</td><td class="place" data-col="15" data-row="6">15</td><td></td><td class="row" data-col="" data-row="6">6</td><td></td><td class="place" data-col="14" data-row="6">14</td><td class="place" data-col="13" data-row="6">13</td><td class="place" data-col="12" data-row="6">12</td><td class="place" data-col="11" data-row="6">11</td><td class="place" data-col="10" data-row="6">10</td><td class="place" data-col="9" data-row="6">9</td><td class="place" data-col="8" data-row="6">8</td><td class="place" data-col="7" data-row="6">7</td><td class="place" data-col="6" data-row="6">6</td><td class="place" data-col="5" data-row="6">5</td><td class="place" data-col="4" data-row="6">4</td><td class="place" data-col="3" data-row="6">3</td><td class="place" data-col="2" data-row="6">2</td><td class="place" data-col="1" data-row="6">1</td><td></td>
+                </tr>
+                <tr>
+<td></td><td></td><td class="place" data-col="26" data-row="7">26</td><td class="place" data-col="25" data-row="7">25</td><td class="place" data-col="24" data-row="7">24</td><td class="place" data-col="23" data-row="7">23</td><td class="place" data-col="22" data-row="7">22</td><td class="place" data-col="21" data-row="7">21</td><td class="place" data-col="20" data-row="7">20</td><td class="place" data-col="19" data-row="7">19</td><td class="place" data-col="18" data-row="7">18</td><td class="place" data-col="17" data-row="7">17</td><td class="place" data-col="16" data-row="7">16</td><td class="place" data-col="15" data-row="7">15</td><td class="place" data-col="14" data-row="7">14</td><td></td><td class="row" data-col="" data-row="7">7</td><td></td><td class="place" data-col="13" data-row="7">13</td><td class="place" data-col="12" data-row="7">12</td><td class="place" data-col="11" data-row="7">11</td><td class="place" data-col="10" data-row="7">10</td><td class="place" data-col="9" data-row="7">9</td><td class="place" data-col="8" data-row="7">8</td><td class="place" data-col="7" data-row="7">7</td><td class="place" data-col="6" data-row="7">6</td><td class="place" data-col="5" data-row="7">5</td><td class="place" data-col="4" data-row="7">4</td><td class="place" data-col="3" data-row="7">3</td><td class="place" data-col="2" data-row="7">2</td><td class="place" data-col="1" data-row="7">1</td><td></td><td></td>
+                </tr>
+                <tr>
+<td></td><td class="place" data-col="28" data-row="8">28</td><td class="place" data-col="27" data-row="8">27</td><td class="place" data-col="26" data-row="8">26</td><td class="place" data-col="25" data-row="8">25</td><td class="place" data-col="24" data-row="8">24</td><td class="place" data-col="23" data-row="8">23</td><td class="place" data-col="22" data-row="8">22</td><td class="place" data-col="21" data-row="8">21</td><td class="place" data-col="20" data-row="8">20</td><td class="place" data-col="19" data-row="8">19</td><td class="place" data-col="18" data-row="8">18</td><td class="place" data-col="17" data-row="8">17</td><td class="place" data-col="16" data-row="8">16</td><td class="place" data-col="15" data-row="8">15</td><td></td><td class="row" data-col="" data-row="8">8</td><td></td><td class="place" data-col="14" data-row="8">14</td><td class="place" data-col="13" data-row="8">13</td><td class="place" data-col="12" data-row="8">12</td><td class="place" data-col="11" data-row="8">11</td><td class="place" data-col="10" data-row="8">10</td><td class="place" data-col="9" data-row="8">9</td><td class="place" data-col="8" data-row="8">8</td><td class="place" data-col="7" data-row="8">7</td><td class="place" data-col="6" data-row="8">6</td><td class="place" data-col="5" data-row="8">5</td><td class="place" data-col="4" data-row="8">4</td><td class="place" data-col="3" data-row="8">3</td><td class="place" data-col="2" data-row="8">2</td><td class="place" data-col="1" data-row="8">1</td><td></td>
+                </tr>
+                <tr>
+<td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+                </tr>
+            </tbody>
+        </table>
+        <button id="reload" style="display: none;">Обновить зал</button>
+    </body>
+</html>

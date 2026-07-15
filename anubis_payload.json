@@ -1,0 +1,18 @@
+{
+  "rules": {
+    "algorithm": "fast",
+    "difficulty": 2,
+    "report_as": 2
+  },
+  "challenge": {
+    "id": "019f6061-0a50-7e32-9969-e0589af2f2b2",
+    "method": "fast",
+    "randomData": "f34b0af3ef1169ad18a5ae439c62c852d87d49d739824d704a0a5fa6fc6885b83f6afcbad11408359b644fb1044ff08129c2fb97235242d8ec1d82b394407280",
+    "issuedAt": "2026-07-14T14:26:40.208939457+03:00",
+    "metadata": {
+      "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+      "X-Real-Ip": "86.57.170.173"
+    },
+    "spent": false
+  }
+}

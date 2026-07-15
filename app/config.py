@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     # Maximum parallel monitoring tasks per user session
     max_tasks: int = 20
 
+    # tce.by authentication (optional — needed if seats are hidden without login)
+    tce_login: str = ""
+    tce_password: str = ""
+
     @field_validator("log_level")
     @classmethod
     def validate_log_level(cls, v: str) -> str:
