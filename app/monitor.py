@@ -2,9 +2,9 @@
 Background monitoring engine.
 
 Each monitoring task is an asyncio.Task that:
-  1. Polls tce.by seats API every PARSE_INTERVAL_SEC seconds.
-  2. Sends a Telegram notification when seats appear.
-  3. Pauses further notifications for that show after the first alert.
+   1. Polls tce.by seats API every PARSE_INTERVAL_SEC seconds.
+   2. Sends a Telegram notification when seats appear.
+   3. Pauses further notifications for that show after the first alert.
 """
 from __future__ import annotations
 
@@ -17,8 +17,9 @@ import aiohttp
 from aiogram import Bot
 
 from app.config import get_settings
-from app.parser import ShowInfo, build_notification_text, fetch_seats
-from app.storage import MonitorTask, task_storage
+from app.parser import ShowInfo, build_notification_text, fetch_afisha, fetch_seats
+from app.storage import DropMonitorTask, MonitorTask, drop_task_storage, task_storage
+from app.utils.date_calc import next_month_name_ru
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,6 @@ async def start_monitor_task(
     task_id = _make_task_id(show)
     monitor = MonitorTask(task_id=task_id, show=show)
 
-    # Schedule the coroutine as a background task
     asyncio_task = asyncio.create_task(
         _monitor_loop(
             bot=bot,
@@ -102,7 +102,187 @@ async def stop_all_tasks() -> int:
 
 
 # ---------------------------------------------------------------------------
-# Core monitoring loop
+# Drop-monitoring lifecycle
+# ---------------------------------------------------------------------------
+
+def _make_drop_task_id(theatre_key: str) -> str:
+    return f"drop-{theatre_key}-{uuid.uuid4().hex[:6]}"
+
+
+async def start_drop_monitor_task(
+    bot: Bot,
+    session: aiohttp.ClientSession,
+    theatre_key: str,
+    theatre_name: str,
+    afisha_url: str,
+    target_year: int,
+    target_month: int,
+    admin_ids: List[int],
+) -> DropMonitorTask:
+    task_id = _make_drop_task_id(theatre_key)
+    monitor = DropMonitorTask(
+        task_id=task_id,
+        theatre_key=theatre_key,
+        theatre_name=theatre_name,
+        afisha_url=afisha_url,
+        target_year=target_year,
+        target_month=target_month,
+    )
+
+    asyncio_task = asyncio.create_task(
+        _drop_monitor_loop(
+            bot=bot,
+            session=session,
+            monitor=monitor,
+            admin_ids=admin_ids,
+        ),
+        name=f"drop-monitor-{task_id}",
+    )
+    monitor.asyncio_task = asyncio_task
+
+    drop_task_storage.add(monitor)
+    logger.info(
+        "Started drop-monitoring task %s | %s | target=%d-%02d",
+        task_id, theatre_name, target_year, target_month,
+    )
+    return monitor
+
+
+async def stop_drop_monitor_task(task_id: str) -> bool:
+    monitor = drop_task_storage.get(task_id)
+    if monitor is None:
+        return False
+
+    monitor.active = False
+    if monitor.asyncio_task and not monitor.asyncio_task.done():
+        monitor.asyncio_task.cancel()
+        try:
+            await monitor.asyncio_task
+        except asyncio.CancelledError:
+            pass
+
+    drop_task_storage.remove(task_id)
+    logger.info(
+        "Stopped drop-monitoring task %s | %s", task_id, monitor.theatre_name,
+    )
+    return True
+
+
+async def stop_all_drop_tasks() -> int:
+    task_ids = drop_task_storage.all_task_ids()
+    stopped = 0
+    for tid in task_ids:
+        if await stop_drop_monitor_task(tid):
+            stopped += 1
+    return stopped
+
+
+# ---------------------------------------------------------------------------
+# Drop-monitoring loop
+# ---------------------------------------------------------------------------
+
+async def _drop_monitor_loop(
+    bot: Bot,
+    session: aiohttp.ClientSession,
+    monitor: DropMonitorTask,
+    admin_ids: List[int],
+) -> None:
+    interval = settings.parse_interval_sec
+
+    logger.info(
+        "[%s] Drop-monitoring loop started for '%s' | target=%d-%02d | interval=%ds",
+        monitor.task_id, monitor.theatre_name,
+        monitor.target_year, monitor.target_month, interval,
+    )
+
+    await asyncio.sleep(10)
+
+    while monitor.active:
+        try:
+            shows = await fetch_afisha(
+                session=session,
+                theatre_key=monitor.theatre_key,
+                year=monitor.target_year,
+                month=monitor.target_month,
+            )
+
+            if shows:
+                logger.info(
+                    "[%s] Shows appeared for %d-%02d: %d shows",
+                    monitor.task_id, monitor.target_year,
+                    monitor.target_month, len(shows),
+                )
+                await _send_drop_notification(
+                    bot=bot,
+                    admin_ids=admin_ids,
+                    monitor=monitor,
+                    shows=shows,
+                )
+                monitor.active = False
+                break
+
+            logger.debug(
+                "[%s] No shows yet for %d-%02d",
+                monitor.task_id, monitor.target_year, monitor.target_month,
+            )
+
+            await asyncio.sleep(interval)
+
+        except asyncio.CancelledError:
+            logger.info("[%s] Drop-monitoring task cancelled.", monitor.task_id)
+            break
+        except Exception as exc:
+            logger.error(
+                "[%s] Unexpected error in drop-monitor loop: %s",
+                monitor.task_id, exc, exc_info=True,
+            )
+            await asyncio.sleep(interval)
+
+    monitor.active = False
+    drop_task_storage.remove(monitor.task_id)
+    logger.info("[%s] Drop-monitoring loop exited.", monitor.task_id)
+
+
+async def _send_drop_notification(
+    bot: Bot,
+    admin_ids: List[int],
+    monitor: DropMonitorTask,
+    shows: List[ShowInfo],
+) -> None:
+    month_name = next_month_name_ru(monitor.target_month)
+
+    text = (
+        "\U0001F4CC <b>Открыты продажи на новый месяц</b>\n\n"
+        f"<b>Театр:</b> {monitor.theatre_name}\n"
+        f"<b>Месяц:</b> {month_name} {monitor.target_year}\n\n"
+        "Афиша опубликована. На сайте появились первые доступные мероприятия.\n"
+        f'<a href="{monitor.afisha_url}">Перейти к афише</a>'
+    )
+
+    for admin_id in admin_ids:
+        try:
+            await bot.send_message(
+                chat_id=admin_id,
+                text=text,
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+            logger.info(
+                "Drop notification sent to admin %d | %s | %d-%02d",
+                admin_id, monitor.theatre_name,
+                monitor.target_year, monitor.target_month,
+            )
+        except Exception as exc:
+            logger.error(
+                "Failed to send drop notification to admin %d: %s",
+                admin_id, exc,
+            )
+
+    monitor.notified = True
+
+
+# ---------------------------------------------------------------------------
+# Core monitoring loop (existing)
 # ---------------------------------------------------------------------------
 
 async def _monitor_loop(
@@ -111,17 +291,6 @@ async def _monitor_loop(
     monitor: MonitorTask,
     admin_ids: List[int],
 ) -> None:
-    """
-    Infinite polling loop for a single show.
-
-    Behaviour:
-    - Polls the seats API every PARSE_INTERVAL_SEC seconds.
-    - When seats are detected → sends notification to all admins.
-    - Continues sending notifications every cycle while seats are available
-      (to ensure the user notices even if they miss the first message).
-    - Handles all network exceptions gracefully so the bot process stays up.
-    - Exits cleanly on asyncio.CancelledError.
-    """
     show = monitor.show
     interval = settings.parse_interval_sec
 
@@ -130,7 +299,6 @@ async def _monitor_loop(
         monitor.task_id, show.title, show.event_id, interval,
     )
 
-    # Initial delay before first check — page may still be loading
     await asyncio.sleep(10)
 
     while monitor.active:
@@ -138,7 +306,6 @@ async def _monitor_loop(
             seats = await fetch_seats(session=session, show=show)
 
             if seats is None:
-                # Network/parse error — wait and retry
                 logger.debug(
                     "[%s] Seats fetch returned None (error), retrying in %ds",
                     monitor.task_id, interval,
@@ -165,10 +332,9 @@ async def _monitor_loop(
             logger.info("[%s] Monitoring task cancelled.", monitor.task_id)
             break
         except Exception as exc:
-            # Safety net: catch-all so one bad iteration never kills the loop
             logger.error(
-                "[%s] Unexpected error in monitor loop: %s", monitor.task_id, exc,
-                exc_info=True,
+                "[%s] Unexpected error in monitor loop: %s\n%s",
+                monitor.task_id, exc, exc_info=True,
             )
             await asyncio.sleep(interval)
 
@@ -182,7 +348,6 @@ async def _send_notification(
     show: ShowInfo,
     seats: list,
 ) -> None:
-    """Send HTML notification message to all admin users."""
     text = build_notification_text(show=show, seats=seats)
 
     for admin_id in admin_ids:

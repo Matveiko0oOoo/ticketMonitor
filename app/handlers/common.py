@@ -39,3 +39,9 @@ class MonitorFSM(StatesGroup):
     choose_month = State()
     choose_mode = State()
     choose_show = State()   # only in 'single show' mode
+
+
+class DropMonitorFSM(StatesGroup):
+    """FSM states for the /dropMonitoring flow."""
+
+    choose_theatre = State()
