@@ -29,6 +29,7 @@ from app.config import get_settings
 from app.handlers.common import IsAdmin, MonitorFSM
 from app.monitor import start_monitor_task
 from app.parser import THEATRES, ShowInfo, fetch_afisha
+from bs4 import BeautifulSoup
 from app.storage import task_storage
 
 logger = logging.getLogger(__name__)
@@ -84,7 +85,11 @@ async def _show_theatre_menu(message: Message, state: FSMContext) -> None:
 # ---------------------------------------------------------------------------
 
 @router.callback_query(MonitorFSM.choose_theatre, F.data.startswith("theatre:"))
-async def cb_choose_theatre(callback: CallbackQuery, state: FSMContext) -> None:
+async def cb_choose_theatre(
+    callback: CallbackQuery,
+    state: FSMContext,
+    session: aiohttp.ClientSession,
+) -> None:
     await callback.answer()
     theatre_key = callback.data.split(":", 1)[1]
 
@@ -96,24 +101,68 @@ async def cb_choose_theatre(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.message.edit_text(
         f"Театр: <b>{theatre_key}</b>\n\nВыберите месяц:",
         parse_mode="HTML",
-        reply_markup=_build_month_keyboard(),
+        reply_markup=await _build_month_keyboard(session, theatre_key),
     )
     await state.set_state(MonitorFSM.choose_month)
 
 
-def _build_month_keyboard() -> InlineKeyboardMarkup:
-    """Generate buttons for current month + next 5 months."""
+async def _build_month_keyboard(
+    session: aiohttp.ClientSession,
+    theatre_key: str,
+) -> InlineKeyboardMarkup:
+    """Detect months that have shows on the afisha page and build buttons."""
+
+    config = THEATRES[theatre_key]
+    afisha_url = config["afisha_url"]
+
+    # Try to detect available months from the afisha page
+    months_found: set[int] = set()
+    try:
+        async with session.get(
+            afisha_url,
+            headers={"Referer": "https://rtbd.by/"},
+        ) as resp:
+            if resp.status == 200:
+                html = await resp.text()
+                soup = BeautifulSoup(html, "html.parser")
+                _MONTH_ABBR = {
+                    "сту": 1, "лют": 2, "сак": 3, "кра": 4,
+                    "тра": 5, "чэр": 6, "ліп": 7, "жні": 8,
+                    "вер": 9, "кас": 10, "ліс": 11, "сне": 12,
+                }
+                for card in soup.find_all(class_="tce-event-month"):
+                    abbr = card.get_text(strip=True).lower()[:3]
+                    m = _MONTH_ABBR.get(abbr)
+                    if m:
+                        months_found.add(m)
+    except Exception:
+        pass
+
     today = datetime.date.today()
     buttons = []
-    for i in range(6):
-        # Advance month by i
-        month = (today.month - 1 + i) % 12 + 1
-        year = today.year + ((today.month - 1 + i) // 12)
-        month_name = _month_name_ru(month)
-        cb_data = f"month:{year}-{month:02d}"
-        buttons.append(
-            [InlineKeyboardButton(text=f"{month_name} {year}", callback_data=cb_data)]
-        )
+
+    if months_found:
+        year = today.year
+        # Sort months and show only upcoming ones
+        for m in sorted(months_found):
+            if m < today.month and year == today.year:
+                continue
+            month_name = _month_name_ru(m)
+            cb_data = f"month:{year}-{m:02d}"
+            buttons.append(
+                [InlineKeyboardButton(text=f"{month_name} {year}", callback_data=cb_data)]
+            )
+    else:
+        # Fallback: current month + next 5
+        for i in range(6):
+            month = (today.month - 1 + i) % 12 + 1
+            year = today.year + ((today.month - 1 + i) // 12)
+            month_name = _month_name_ru(month)
+            cb_data = f"month:{year}-{month:02d}"
+            buttons.append(
+                [InlineKeyboardButton(text=f"{month_name} {year}", callback_data=cb_data)]
+            )
+
     buttons.append(
         [InlineKeyboardButton(text="◀ Назад", callback_data="back:theatre")]
     )
@@ -346,14 +395,18 @@ async def cb_back_to_theatre(callback: CallbackQuery, state: FSMContext) -> None
 
 
 @router.callback_query(F.data == "back:month")
-async def cb_back_to_month(callback: CallbackQuery, state: FSMContext) -> None:
+async def cb_back_to_month(
+    callback: CallbackQuery,
+    state: FSMContext,
+    session: aiohttp.ClientSession,
+) -> None:
     await callback.answer()
     data = await state.get_data()
     theatre_key = data.get("theatre_key", "")
     await callback.message.edit_text(
         f"Театр: <b>{theatre_key}</b>\n\nВыберите месяц:",
         parse_mode="HTML",
-        reply_markup=_build_month_keyboard(),
+        reply_markup=await _build_month_keyboard(session, theatre_key),
     )
     await state.set_state(MonitorFSM.choose_month)
 
