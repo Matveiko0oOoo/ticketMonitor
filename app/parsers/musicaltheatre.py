@@ -150,14 +150,14 @@ def _parse_tce_item(
     if not bk_date:
         return None
 
-    # Date extraction: tce.by returns dates like "15.07.2026 19:00" or "15.07.2026"
-    dm_match = re.match(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", bk_date)
+    # Date extraction: tce.by returns ISO format "2026-07-16 19:00:00"
+    dm_match = re.match(r"(\d{4})-(\d{2})-(\d{2})", bk_date)
     if not dm_match:
         return None
 
-    day = int(dm_match.group(1))
+    card_year = int(dm_match.group(1))
     card_month = int(dm_match.group(2))
-    card_year = int(dm_match.group(3))
+    day = int(dm_match.group(3))
 
     if card_month != month:
         return None
@@ -232,7 +232,7 @@ async def detect_available_months(
 
     for item in data:
         bk_date = item.get("bk_date", "") or ""
-        dm_match = re.match(r"\d{1,2}\.(\d{1,2})\.\d{4}", bk_date)
+        dm_match = re.match(r"\d{4}-(\d{2})-\d{2}", bk_date)
         if dm_match:
             months_found.add(int(dm_match.group(1)))
 

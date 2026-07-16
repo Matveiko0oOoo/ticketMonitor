@@ -78,7 +78,7 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
 
 async def _show_theatre_menu(message: Message, state: FSMContext) -> None:
     buttons = [
-        [InlineKeyboardButton(text=key, callback_data=f"theatre:{key}")]
+        [InlineKeyboardButton(text=THEATRES[key]["display_name"], callback_data=f"theatre:{key}")]
         for key in THEATRES
     ]
     kb = InlineKeyboardMarkup(inline_keyboard=buttons)
@@ -456,7 +456,7 @@ async def cb_back_to_mode(callback: CallbackQuery, state: FSMContext) -> None:
 
 def _build_theatre_keyboard() -> InlineKeyboardMarkup:
     buttons = [
-        [InlineKeyboardButton(text=key, callback_data=f"theatre:{key}")]
+        [InlineKeyboardButton(text=THEATRES[key]["display_name"], callback_data=f"theatre:{key}")]
         for key in THEATRES
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
