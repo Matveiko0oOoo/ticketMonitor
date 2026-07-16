@@ -29,6 +29,7 @@ from app.config import get_settings
 from app.handlers.common import IsAdmin, MonitorFSM
 from app.monitor import start_monitor_task
 from app.parser import THEATRES, ShowInfo, fetch_afisha
+from app.parsers import newtheatre as newtheatre_parser
 from bs4 import BeautifulSoup
 from app.storage import task_storage
 
@@ -117,26 +118,33 @@ async def _build_month_keyboard(
 
     # Try to detect available months from the afisha page
     months_found: set[int] = set()
-    try:
-        async with session.get(
-            afisha_url,
-            headers={"Referer": "https://rtbd.by/"},
-        ) as resp:
-            if resp.status == 200:
-                html = await resp.text()
-                soup = BeautifulSoup(html, "html.parser")
-                _MONTH_ABBR = {
-                    "сту": 1, "лют": 2, "сак": 3, "кра": 4,
-                    "тра": 5, "чэр": 6, "ліп": 7, "жні": 8,
-                    "вер": 9, "кас": 10, "ліс": 11, "сне": 12,
-                }
-                for card in soup.find_all(class_="tce-event-month"):
-                    abbr = card.get_text(strip=True).lower()[:3]
-                    m = _MONTH_ABBR.get(abbr)
-                    if m:
-                        months_found.add(m)
-    except Exception:
-        pass
+
+    # Dispatch to theatre-specific month detection
+    if theatre_key == newtheatre_parser.THEATRE_KEY:
+        months_found = await newtheatre_parser.detect_available_months(
+            session=session, theatre_key=theatre_key,
+        )
+    else:
+        try:
+            async with session.get(
+                afisha_url,
+                headers={"Referer": "https://rtbd.by/"},
+            ) as resp:
+                if resp.status == 200:
+                    html = await resp.text()
+                    soup = BeautifulSoup(html, "html.parser")
+                    _MONTH_ABBR = {
+                        "сту": 1, "лют": 2, "сак": 3, "кра": 4,
+                        "тра": 5, "чэр": 6, "ліп": 7, "жні": 8,
+                        "вер": 9, "кас": 10, "ліс": 11, "сне": 12,
+                    }
+                    for card in soup.find_all(class_="tce-event-month"):
+                        abbr = card.get_text(strip=True).lower()[:3]
+                        m = _MONTH_ABBR.get(abbr)
+                        if m:
+                            months_found.add(m)
+        except Exception:
+            pass
 
     today = datetime.date.today()
     buttons = []
