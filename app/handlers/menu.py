@@ -34,6 +34,7 @@ from app.parsers import bgmteatr as bgmteatr_parser
 from app.parsers import kupalauski as kupalauski_parser
 from app.parsers import beltuz as beltuz_parser
 from app.parsers import rustheatre as rustheatre_parser
+from app.parsers import musicaltheatre as musicaltheatre_parser
 from bs4 import BeautifulSoup
 from app.storage import task_storage
 
@@ -77,7 +78,7 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
 
 async def _show_theatre_menu(message: Message, state: FSMContext) -> None:
     buttons = [
-        [InlineKeyboardButton(text=key, callback_data=f"theatre:{key}")]
+        [InlineKeyboardButton(text=THEATRES[key]["display_name"], callback_data=f"theatre:{key}")]
         for key in THEATRES
     ]
     kb = InlineKeyboardMarkup(inline_keyboard=buttons)
@@ -142,6 +143,10 @@ async def _build_month_keyboard(
         )
     elif theatre_key == rustheatre_parser.THEATRE_KEY:
         months_found = await rustheatre_parser.detect_available_months(
+            session=session, theatre_key=theatre_key,
+        )
+    elif theatre_key == musicaltheatre_parser.THEATRE_KEY:
+        months_found = await musicaltheatre_parser.detect_available_months(
             session=session, theatre_key=theatre_key,
         )
     else:
@@ -451,7 +456,7 @@ async def cb_back_to_mode(callback: CallbackQuery, state: FSMContext) -> None:
 
 def _build_theatre_keyboard() -> InlineKeyboardMarkup:
     buttons = [
-        [InlineKeyboardButton(text=key, callback_data=f"theatre:{key}")]
+        [InlineKeyboardButton(text=THEATRES[key]["display_name"], callback_data=f"theatre:{key}")]
         for key in THEATRES
     ]
     return InlineKeyboardMarkup(inline_keyboard=buttons)
