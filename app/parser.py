@@ -29,6 +29,7 @@ from bs4 import BeautifulSoup
 from app.anubis import ensure_passed, is_anubis_page
 from app.parsers import newtheatre as newtheatre_parser
 from app.parsers import bgmteatr as bgmteatr_parser
+from app.parsers import kupalauski as kupalauski_parser
 from app.storage import ShowInfo
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,7 @@ THEATRES: Dict[str, Dict[str, str]] = {
     },
     **newtheatre_parser.THEATRES,
     **bgmteatr_parser.THEATRES,
+    **kupalauski_parser.THEATRES,
 }
 
 # Realistic browser headers to avoid bot-protection blocks
@@ -154,6 +156,13 @@ async def fetch_afisha(
         )
     if theatre_key == bgmteatr_parser.THEATRE_KEY:
         return await bgmteatr_parser.fetch_afisha(
+            session=session,
+            theatre_key=theatre_key,
+            year=year,
+            month=month,
+        )
+    if theatre_key == kupalauski_parser.THEATRE_KEY:
+        return await kupalauski_parser.fetch_afisha(
             session=session,
             theatre_key=theatre_key,
             year=year,
