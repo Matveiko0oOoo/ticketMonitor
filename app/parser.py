@@ -27,6 +27,7 @@ import aiohttp
 from bs4 import BeautifulSoup
 
 from app.anubis import ensure_passed, is_anubis_page
+from app.parsers import newtheatre as newtheatre_parser
 from app.storage import ShowInfo
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,7 @@ THEATRES: Dict[str, Dict[str, str]] = {
         "afisha_url": "https://rtbd.by/afisha/",
         "display_name": "Республиканский театр белорусской драматургии (РТБД)",
     },
+    **newtheatre_parser.THEATRES,
 }
 
 # Realistic browser headers to avoid bot-protection blocks
@@ -138,10 +140,17 @@ async def fetch_afisha(
     """
     Fetch and parse the theatre's afisha page for a given month.
 
-    Returns a list of ShowInfo objects for shows that have a tce.by buy link.
-    The afisha URL is constructed with month/year query parameters:
-      https://rtbd.by/afisha/?month=YYYY-MM
+    Dispatches to the appropriate parser module based on theatre_key.
     """
+    # Dispatch to theatre-specific parsers
+    if theatre_key == newtheatre_parser.THEATRE_KEY:
+        return await newtheatre_parser.fetch_afisha(
+            session=session,
+            theatre_key=theatre_key,
+            year=year,
+            month=month,
+        )
+
     config = THEATRES[theatre_key]
     afisha_url = config["afisha_url"]
     theatre_name = config["display_name"]
@@ -700,11 +709,12 @@ async def fetch_seats(
     """
     Fetch seat availability for a show.
 
-    Strategy:
-      0. Pre-warm: solve Anubis PoW via whitelisted shows.html path.
-      1. Try known JSON API endpoints (cookie already set from step 0).
-      2. If all APIs fail, fall back to HTML scraping of shows.html.
+    Dispatches to the appropriate parser module based on theatre name.
     """
+    # Dispatch to theatre-specific parsers
+    if show.theatre_name == newtheatre_parser.THEATRES[newtheatre_parser.THEATRE_KEY]["display_name"]:
+        return await newtheatre_parser.fetch_seats(session=session, show=show)
+
     # ── Step 0: ensure Anubis cookie is set using the actual show URL ────────
     await _ensure_tce_session(session, show.buy_url)
 
@@ -941,15 +951,13 @@ def build_notification_text(show: ShowInfo, seats: List[dict]) -> str:
     """
     Render the Telegram HTML notification message.
 
-    Template (strict, no joy-emoji, HTML parse mode):
-      📌 Появились билеты
-      Театр: ...
-      Спектакль: ...
-      Дата и время: DD.MM.YYYY в HH:MM
-      Свободных мест: N шт.
-      Диапазон цен: Min - Max BYN
-      <a href="...">Перейти к оформлению</a>
+    Dispatches to theatre-specific builder if available.
     """
+    # Dispatch to theatre-specific parsers
+    ndt_display = newtheatre_parser.THEATRES[newtheatre_parser.THEATRE_KEY]["display_name"]
+    if show.theatre_name == ndt_display:
+        return newtheatre_parser.build_notification_text(show=show, seats=seats)
+
     prices = [
         float(s["price"])
         for s in seats
