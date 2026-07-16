@@ -116,9 +116,9 @@ async def _monitor_loop(
 
     Behaviour:
     - Polls the seats API every PARSE_INTERVAL_SEC seconds.
-    - On first detection of available seats → sends notification to all admins.
-    - After notification is sent, the loop continues but skips further messages
-      (monitor.notified = True) to prevent spam.
+    - When seats are detected → sends notification to all admins.
+    - Continues sending notifications every cycle while seats are available
+      (to ensure the user notices even if they miss the first message).
     - Handles all network exceptions gracefully so the bot process stays up.
     - Exits cleanly on asyncio.CancelledError.
     """
@@ -148,36 +148,16 @@ async def _monitor_loop(
                     "[%s] Seats available for '%s': %d seats",
                     monitor.task_id, show.title, len(seats),
                 )
-                if not monitor.notified:
-                    await _send_notification(
-                        bot=bot,
-                        admin_ids=admin_ids,
-                        show=show,
-                        seats=seats,
-                    )
-                    monitor.notified = True
-                    logger.info(
-                        "[%s] Notification sent for '%s'. "
-                        "Further notifications suppressed until restart.",
-                        monitor.task_id, show.title,
-                    )
-                else:
-                    logger.debug(
-                        "[%s] Seats still available, notification already sent.",
-                        monitor.task_id,
-                    )
+                await _send_notification(
+                    bot=bot,
+                    admin_ids=admin_ids,
+                    show=show,
+                    seats=seats,
+                )
             else:
                 logger.debug(
                     "[%s] No seats for '%s' yet.", monitor.task_id, show.title
                 )
-                # Reset notified flag if seats disappeared (re-enable future alerts)
-                if monitor.notified:
-                    monitor.notified = False
-                    logger.info(
-                        "[%s] Seats disappeared for '%s'. "
-                        "Notification flag reset.",
-                        monitor.task_id, show.title,
-                    )
 
             await asyncio.sleep(interval)
 
