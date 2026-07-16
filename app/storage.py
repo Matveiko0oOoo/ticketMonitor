@@ -34,6 +34,25 @@ class MonitorTask:
     active: bool = True
 
 
+@dataclass
+class DropMonitorTask:
+    """State for a drop-monitoring background task.
+
+    Tracks the target (year, month) — when shows appear for that
+    month on the theatre's afisha, an alert is dispatched.
+    """
+
+    task_id: str
+    theatre_key: str
+    theatre_name: str
+    afisha_url: str
+    target_year: int
+    target_month: int
+    asyncio_task: Optional[asyncio.Task] = field(default=None, repr=False)
+    notified: bool = False
+    active: bool = True
+
+
 class TaskStorage:
     """Central in-memory registry of all active monitoring tasks."""
 
@@ -59,5 +78,31 @@ class TaskStorage:
         self._tasks.clear()
 
 
-# Global singleton
+class DropTaskStorage:
+    """Registry of all active drop-monitoring tasks."""
+
+    def __init__(self) -> None:
+        self._tasks: Dict[str, DropMonitorTask] = {}
+
+    def add(self, task: DropMonitorTask) -> None:
+        self._tasks[task.task_id] = task
+
+    def get(self, task_id: str) -> Optional[DropMonitorTask]:
+        return self._tasks.get(task_id)
+
+    def remove(self, task_id: str) -> None:
+        self._tasks.pop(task_id, None)
+
+    def list_active(self) -> List[DropMonitorTask]:
+        return [t for t in self._tasks.values() if t.active]
+
+    def all_task_ids(self) -> List[str]:
+        return list(self._tasks.keys())
+
+    def clear(self) -> None:
+        self._tasks.clear()
+
+
+# Global singletons
 task_storage = TaskStorage()
+drop_task_storage = DropTaskStorage()

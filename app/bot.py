@@ -20,7 +20,7 @@ from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
 
 from app.config import get_settings
-from app.handlers import control, menu
+from app.handlers import control, drop_monitoring, menu
 from app.parser import build_session, ensure_tce_login
 
 settings = get_settings()
@@ -63,6 +63,7 @@ async def main() -> None:
 
     # Register routers (order matters: more specific first)
     dp.include_router(menu.router)
+    dp.include_router(drop_monitoring.router)
     dp.include_router(control.router)
 
     logger.info(
