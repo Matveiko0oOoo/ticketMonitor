@@ -31,6 +31,7 @@ from app.parsers import newtheatre as newtheatre_parser
 from app.parsers import bgmteatr as bgmteatr_parser
 from app.parsers import kupalauski as kupalauski_parser
 from app.parsers import beltuz as beltuz_parser
+from app.parsers import rustheatre as rustheatre_parser
 from app.storage import ShowInfo
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,7 @@ THEATRES: Dict[str, Dict[str, str]] = {
     **bgmteatr_parser.THEATRES,
     **kupalauski_parser.THEATRES,
     **beltuz_parser.THEATRES,
+    **rustheatre_parser.THEATRES,
 }
 
 # Realistic browser headers to avoid bot-protection blocks
@@ -172,6 +174,13 @@ async def fetch_afisha(
         )
     if theatre_key == beltuz_parser.THEATRE_KEY:
         return await beltuz_parser.fetch_afisha(
+            session=session,
+            theatre_key=theatre_key,
+            year=year,
+            month=month,
+        )
+    if theatre_key == rustheatre_parser.THEATRE_KEY:
+        return await rustheatre_parser.fetch_afisha(
             session=session,
             theatre_key=theatre_key,
             year=year,
