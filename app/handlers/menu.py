@@ -32,6 +32,7 @@ from app.parser import THEATRES, ShowInfo, fetch_afisha
 from app.parsers import newtheatre as newtheatre_parser
 from app.parsers import bgmteatr as bgmteatr_parser
 from app.parsers import kupalauski as kupalauski_parser
+from app.parsers import beltuz as beltuz_parser
 from bs4 import BeautifulSoup
 from app.storage import task_storage
 
@@ -132,6 +133,10 @@ async def _build_month_keyboard(
         )
     elif theatre_key == kupalauski_parser.THEATRE_KEY:
         months_found = await kupalauski_parser.detect_available_months(
+            session=session, theatre_key=theatre_key,
+        )
+    elif theatre_key == beltuz_parser.THEATRE_KEY:
+        months_found = await beltuz_parser.detect_available_months(
             session=session, theatre_key=theatre_key,
         )
     else:
