@@ -219,7 +219,18 @@ def _parse_afisha_html(
             continue
 
         # Walk up the DOM to find the nearest ancestor with show metadata
-        title, date_str, time_str = _extract_show_meta(link)
+        title, date_str, time_str = _extract_show_meta(link, year)
+
+        # Filter out shows from adjacent months (site sometimes includes
+        # a tail of the previous month in the listing).
+        if date_str != "—":
+            parts = date_str.split(".")
+            if len(parts) == 3:
+                try:
+                    if int(parts[1]) != month:
+                        continue
+                except ValueError:
+                    pass
 
         shows.append(
             ShowInfo(
@@ -257,7 +268,10 @@ def _extract_tce_params(url: str) -> tuple[str, str]:
         return "", ""
 
 
-def _extract_show_meta(link_tag: BeautifulSoup) -> tuple[str, str, str]:
+def _extract_show_meta(
+    link_tag: BeautifulSoup,
+    year: int = 0,
+) -> tuple[str, str, str]:
     """
     Walk up the DOM from a ticket link to extract title, date, time.
 
@@ -357,21 +371,39 @@ def _extract_show_meta(link_tag: BeautifulSoup) -> tuple[str, str, str]:
     date_str = ""
     time_str = ""
 
-    # 3a. Class-hinted elements
-    _DATE_HINTS = re.compile(r"date|дата|day|число", re.I)
-    _TIME_HINTS = re.compile(r"\btime\b|время|час", re.I)
+    # 3a. RTBD-specific: tce-event-day + tce-event-month in structural classes
+    _MONTH_ABBR: Dict[str, str] = {
+        "сту": "01", "лют": "02", "сак": "03", "кра": "04",
+        "тра": "05", "чэр": "06", "ліп": "07", "жні": "08",
+        "вер": "09", "кас": "10", "ліс": "11", "сне": "12",
+    }
+    day_el = container.find(class_="tce-event-day")
+    month_el = container.find(class_="tce-event-month")
+    time_el = container.find(class_="tce-event-time")
+    if day_el and month_el:
+        day = day_el.get_text(strip=True)
+        mon = _MONTH_ABBR.get(month_el.get_text(strip=True).lower()[:3])
+        if day and mon:
+            date_str = f"{day.zfill(2)}.{mon}.{year or 2026}"
+    if time_el and not time_str:
+        time_str = _normalize_time(time_el.get_text(strip=True))
 
-    for elem in container.find_all(class_=_DATE_HINTS):
-        raw = elem.get_text(strip=True)
-        if raw:
-            date_str = _normalize_date(raw)
-            break
+    # 3b. Class-hinted elements (fallback)
+    if not date_str:
+        _DATE_HINTS = re.compile(r"date|дата|day|число", re.I)
+        for elem in container.find_all(class_=_DATE_HINTS):
+            raw = elem.get_text(strip=True)
+            if raw:
+                date_str = _normalize_date(raw)
+                break
 
-    for elem in container.find_all(class_=_TIME_HINTS):
-        raw = elem.get_text(strip=True)
-        if raw:
-            time_str = _normalize_time(raw)
-            break
+    if not time_str:
+        _TIME_HINTS = re.compile(r"\btime\b|время|час", re.I)
+        for elem in container.find_all(class_=_TIME_HINTS):
+            raw = elem.get_text(strip=True)
+            if raw:
+                time_str = _normalize_time(raw)
+                break
 
     # 3b. <time> tag with datetime attribute
     if not date_str:
@@ -474,10 +506,16 @@ def _scan_date_in_text(text: str) -> str:
 
 
 _MONTH_MAP: Dict[str, str] = {
+    # Russian
     "января": "01", "февраля": "02", "марта": "03",
     "апреля": "04", "мая": "05", "июня": "06",
     "июля": "07", "августа": "08", "сентября": "09",
     "октября": "10", "ноября": "11", "декабря": "12",
+    # Belarusian
+    "студзеня": "01", "лютага": "02", "сакавіка": "03",
+    "красавіка": "04", "траўня": "05", "чэрвеня": "06",
+    "ліпеня": "07", "жніўня": "08", "верасня": "09",
+    "кастрычніка": "10", "лістапада": "11", "снежня": "12",
     # short forms
     "янв": "01", "фев": "02", "мар": "03",
     "апр": "04", "май": "05", "июн": "06",
