@@ -25,6 +25,7 @@ from app.parsers import (
     kupalauski as kupalauski_parser,
     musicaltheatre as musicaltheatre_parser,
     newtheatre as newtheatre_parser,
+    puppetminsk as puppetminsk_parser,
     rustheatre as rustheatre_parser,
 )
 from app.storage import drop_task_storage
@@ -168,6 +169,10 @@ async def _detect_latest_month(
             )
         elif theatre_key == musicaltheatre_parser.THEATRE_KEY:
             months_found = await musicaltheatre_parser.detect_available_months(
+                session=session, theatre_key=theatre_key,
+            )
+        elif theatre_key == puppetminsk_parser.THEATRE_KEY:
+            months_found = await puppetminsk_parser.detect_available_months(
                 session=session, theatre_key=theatre_key,
             )
         else:
