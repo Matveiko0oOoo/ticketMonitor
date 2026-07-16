@@ -106,7 +106,8 @@ async def stop_all_tasks() -> int:
 # ---------------------------------------------------------------------------
 
 def _make_drop_task_id(theatre_key: str) -> str:
-    return f"drop-{theatre_key}-{uuid.uuid4().hex[:6]}"
+    suffix = uuid.uuid4().hex[:8]
+    return f"drop-{suffix}"
 
 
 async def start_drop_monitor_task(
