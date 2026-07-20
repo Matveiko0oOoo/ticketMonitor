@@ -1,5 +1,8 @@
 """
 Control command handlers: /status and /stop.
+
+All listings are filtered by the caller's user_id so each user
+only sees their own monitoring tasks.
 """
 from __future__ import annotations
 
@@ -17,7 +20,9 @@ from aiogram.types import (
 from app.handlers.common import IsAllowedUser
 from app.monitor import (
     stop_all_drop_tasks,
+    stop_all_drop_tasks_for_user,
     stop_all_tasks,
+    stop_all_tasks_for_user,
     stop_drop_monitor_task,
     stop_monitor_task,
 )
@@ -102,9 +107,10 @@ async def cmd_info(message: Message) -> None:
 
 @router.message(Command("status"), IsAllowedUser())
 async def cmd_status(message: Message) -> None:
-    """List all active monitoring tasks."""
-    tasks = task_storage.list_active()
-    drop_tasks = drop_task_storage.list_active()
+    """List active monitoring tasks for the calling user."""
+    user_id = message.from_user.id if message.from_user else 0
+    tasks = task_storage.list_active_for_user(user_id)
+    drop_tasks = drop_task_storage.list_active_for_user(user_id)
 
     lines: list[str] = []
 
@@ -147,9 +153,10 @@ async def cmd_status(message: Message) -> None:
 
 @router.message(Command("stop"), IsAllowedUser())
 async def cmd_stop(message: Message) -> None:
-    """Show stop options: stop all or pick a specific task."""
-    tasks = task_storage.list_active()
-    drop_tasks = drop_task_storage.list_active()
+    """Show stop options: stop all or pick a specific task (user-scoped)."""
+    user_id = message.from_user.id if message.from_user else 0
+    tasks = task_storage.list_active_for_user(user_id)
+    drop_tasks = drop_task_storage.list_active_for_user(user_id)
 
     if not tasks and not drop_tasks:
         await message.answer("Нет активных задач для остановки.", parse_mode="HTML")
@@ -191,15 +198,16 @@ async def cmd_stop(message: Message) -> None:
 @router.callback_query(F.data == "stopall", IsAllowedUser())
 async def cb_stop_all(callback: CallbackQuery) -> None:
     await callback.answer()
-    count1 = await stop_all_tasks()
-    count2 = await stop_all_drop_tasks()
+    user_id = callback.from_user.id
+    count1 = await stop_all_tasks_for_user(user_id)
+    count2 = await stop_all_drop_tasks_for_user(user_id)
     total = count1 + count2
     await callback.message.edit_text(
         f"Остановлено задач: <b>{total}</b>.",
         parse_mode="HTML",
     )
     logger.info(
-        "All %d tasks stopped by user %d.", total, callback.from_user.id,
+        "All %d tasks stopped by user %d.", total, user_id,
     )
 
 

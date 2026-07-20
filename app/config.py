@@ -33,6 +33,14 @@ class Settings(BaseSettings):
     # Used only when user_ids is empty (backward compatibility).
     admin_ids: str = ""
 
+    # ── PostgreSQL ──────────────────────────────────────────────────────────
+
+    db_host: str = "db"
+    db_port: int = 5432
+    db_user: str = "postgres"
+    db_password: str = "postgres"
+    db_name: str = "ticketmonitor"
+
     # Monitoring interval in seconds
     parse_interval_sec: int = 60
 
@@ -62,6 +70,13 @@ class Settings(BaseSettings):
         if level not in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
             raise ValueError(f"Invalid LOG_LEVEL: {v}")
         return level
+
+    @property
+    def database_url(self) -> str:
+        return (
+            f"postgresql+asyncpg://{self.db_user}:{self.db_password}"
+            f"@{self.db_host}:{self.db_port}/{self.db_name}"
+        )
 
     @property
     def user_ids_list(self) -> List[int]:

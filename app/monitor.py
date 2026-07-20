@@ -5,6 +5,8 @@ Each monitoring task is an asyncio.Task that:
    1. Polls tce.by seats API every PARSE_INTERVAL_SEC seconds.
    2. Sends a Telegram notification when seats appear.
    3. Pauses further notifications for that show after the first alert.
+
+Task metadata is persisted in PostgreSQL via database.py.
 """
 from __future__ import annotations
 
@@ -17,6 +19,11 @@ import aiohttp
 from aiogram import Bot
 
 from app.config import get_settings
+from app.database import (
+    add_drop_monitor,
+    add_seat_monitor,
+    set_monitor_status,
+)
 from app.parser import ShowInfo, build_notification_text, fetch_afisha, fetch_seats
 from app.storage import DropMonitorTask, MonitorTask, drop_task_storage, task_storage
 from app.utils.date_calc import next_month_name_ru
@@ -39,15 +46,24 @@ async def start_monitor_task(
     bot: Bot,
     session: aiohttp.ClientSession,
     show: ShowInfo,
+    user_id: int,
     admin_ids: List[int],
+    theatre_key: str,
 ) -> MonitorTask:
     """
     Register and launch a background asyncio.Task for monitoring `show`.
 
-    Returns the created MonitorTask (already added to task_storage).
+    Persists the task in PostgreSQL before returning.
     """
     task_id = _make_task_id(show)
-    monitor = MonitorTask(task_id=task_id, show=show)
+    monitor = MonitorTask(task_id=task_id, user_id=user_id, show=show)
+
+    await add_seat_monitor(
+        user_id=user_id,
+        task_id=task_id,
+        show=show,
+        theatre_key=theatre_key,
+    )
 
     asyncio_task = asyncio.create_task(
         _monitor_loop(
@@ -62,8 +78,8 @@ async def start_monitor_task(
 
     task_storage.add(monitor)
     logger.info(
-        "Started monitoring task %s | %s [%s %s]",
-        task_id, show.title, show.date_str, show.time_str,
+        "Started monitoring task %s | user=%d | %s [%s %s]",
+        task_id, user_id, show.title, show.date_str, show.time_str,
     )
     return monitor
 
@@ -71,8 +87,7 @@ async def start_monitor_task(
 async def stop_monitor_task(task_id: str) -> bool:
     """
     Cancel and remove a monitoring task by ID.
-
-    Returns True if the task was found and cancelled, False otherwise.
+    Updates status in PostgreSQL.
     """
     monitor = task_storage.get(task_id)
     if monitor is None:
@@ -87,6 +102,7 @@ async def stop_monitor_task(task_id: str) -> bool:
             pass
 
     task_storage.remove(task_id)
+    await set_monitor_status(task_id, "stopped")
     logger.info("Stopped monitoring task %s | %s", task_id, monitor.show.title)
     return True
 
@@ -97,6 +113,16 @@ async def stop_all_tasks() -> int:
     stopped = 0
     for tid in task_ids:
         if await stop_monitor_task(tid):
+            stopped += 1
+    return stopped
+
+
+async def stop_all_tasks_for_user(user_id: int) -> int:
+    """Cancel all active monitoring tasks for a specific user."""
+    tasks = task_storage.list_active_for_user(user_id)
+    stopped = 0
+    for t in tasks:
+        if await stop_monitor_task(t.task_id):
             stopped += 1
     return stopped
 
@@ -118,14 +144,25 @@ async def start_drop_monitor_task(
     afisha_url: str,
     target_year: int,
     target_month: int,
+    user_id: int,
     admin_ids: List[int],
 ) -> DropMonitorTask:
     task_id = _make_drop_task_id(theatre_key)
     monitor = DropMonitorTask(
         task_id=task_id,
+        user_id=user_id,
         theatre_key=theatre_key,
         theatre_name=theatre_name,
         afisha_url=afisha_url,
+        target_year=target_year,
+        target_month=target_month,
+    )
+
+    await add_drop_monitor(
+        user_id=user_id,
+        task_id=task_id,
+        theatre_key=theatre_key,
+        theatre_name=theatre_name,
         target_year=target_year,
         target_month=target_month,
     )
@@ -143,8 +180,8 @@ async def start_drop_monitor_task(
 
     drop_task_storage.add(monitor)
     logger.info(
-        "Started drop-monitoring task %s | %s | target=%d-%02d",
-        task_id, theatre_name, target_year, target_month,
+        "Started drop-monitoring task %s | user=%d | %s | target=%d-%02d",
+        task_id, user_id, theatre_name, target_year, target_month,
     )
     return monitor
 
@@ -163,6 +200,7 @@ async def stop_drop_monitor_task(task_id: str) -> bool:
             pass
 
     drop_task_storage.remove(task_id)
+    await set_monitor_status(task_id, "stopped")
     logger.info(
         "Stopped drop-monitoring task %s | %s", task_id, monitor.theatre_name,
     )
@@ -174,6 +212,16 @@ async def stop_all_drop_tasks() -> int:
     stopped = 0
     for tid in task_ids:
         if await stop_drop_monitor_task(tid):
+            stopped += 1
+    return stopped
+
+
+async def stop_all_drop_tasks_for_user(user_id: int) -> int:
+    """Cancel all active drop-monitoring tasks for a specific user."""
+    tasks = drop_task_storage.list_active_for_user(user_id)
+    stopped = 0
+    for t in tasks:
+        if await stop_drop_monitor_task(t.task_id):
             stopped += 1
     return stopped
 
@@ -241,6 +289,8 @@ async def _drop_monitor_loop(
 
     monitor.active = False
     drop_task_storage.remove(monitor.task_id)
+    if monitor.notified:
+        await set_monitor_status(monitor.task_id, "notified")
     logger.info("[%s] Drop-monitoring loop exited.", monitor.task_id)
 
 
@@ -340,6 +390,8 @@ async def _monitor_loop(
             await asyncio.sleep(interval)
 
     monitor.active = False
+    if monitor.notified:
+        await set_monitor_status(monitor.task_id, "notified")
     logger.info("[%s] Monitoring loop exited for '%s'.", monitor.task_id, show.title)
 
 
