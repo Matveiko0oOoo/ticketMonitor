@@ -3,8 +3,8 @@ Background monitoring engine.
 
 Each monitoring task is an asyncio.Task that:
    1. Polls tce.by seats API every PARSE_INTERVAL_SEC seconds.
-   2. Sends a Telegram notification when seats appear.
-   3. Pauses further notifications for that show after the first alert.
+   2. Sends a Telegram notification when seats appear, ONLY to the task owner.
+   3. Stops after the first notification (avoids spamming).
 
 Task metadata is persisted in PostgreSQL via database.py.
 """
@@ -17,12 +17,14 @@ from typing import List
 
 import aiohttp
 from aiogram import Bot
+from aiogram.exceptions import TelegramForbiddenError
 
 from app.config import get_settings
 from app.database import (
     add_drop_monitor,
     add_seat_monitor,
     set_monitor_status,
+    set_monitor_status_by_id,
 )
 from app.parser import ShowInfo, build_notification_text, fetch_afisha, fetch_seats
 from app.storage import DropMonitorTask, MonitorTask, drop_task_storage, task_storage
@@ -47,31 +49,30 @@ async def start_monitor_task(
     session: aiohttp.ClientSession,
     show: ShowInfo,
     user_id: int,
-    admin_ids: List[int],
     theatre_key: str,
 ) -> MonitorTask:
     """
     Register and launch a background asyncio.Task for monitoring `show`.
 
-    Persists the task in PostgreSQL before returning.
+    Persists the task in PostgreSQL, then starts the polling loop.
+    Returns the created MonitorTask (already added to task_storage).
     """
     task_id = _make_task_id(show)
-    monitor = MonitorTask(task_id=task_id, user_id=user_id, show=show)
-
-    await add_seat_monitor(
+    monitor_id = await add_seat_monitor(
         user_id=user_id,
         task_id=task_id,
         show=show,
         theatre_key=theatre_key,
     )
+    monitor = MonitorTask(
+        task_id=task_id,
+        user_id=user_id,
+        show=show,
+        monitor_id=monitor_id,
+    )
 
     asyncio_task = asyncio.create_task(
-        _monitor_loop(
-            bot=bot,
-            session=session,
-            monitor=monitor,
-            admin_ids=admin_ids,
-        ),
+        _monitor_loop(bot=bot, session=session, monitor=monitor),
         name=f"monitor-{task_id}",
     )
     monitor.asyncio_task = asyncio_task
@@ -145,9 +146,16 @@ async def start_drop_monitor_task(
     target_year: int,
     target_month: int,
     user_id: int,
-    admin_ids: List[int],
 ) -> DropMonitorTask:
     task_id = _make_drop_task_id(theatre_key)
+    monitor_id = await add_drop_monitor(
+        user_id=user_id,
+        task_id=task_id,
+        theatre_key=theatre_key,
+        theatre_name=theatre_name,
+        target_year=target_year,
+        target_month=target_month,
+    )
     monitor = DropMonitorTask(
         task_id=task_id,
         user_id=user_id,
@@ -156,24 +164,11 @@ async def start_drop_monitor_task(
         afisha_url=afisha_url,
         target_year=target_year,
         target_month=target_month,
-    )
-
-    await add_drop_monitor(
-        user_id=user_id,
-        task_id=task_id,
-        theatre_key=theatre_key,
-        theatre_name=theatre_name,
-        target_year=target_year,
-        target_month=target_month,
+        monitor_id=monitor_id,
     )
 
     asyncio_task = asyncio.create_task(
-        _drop_monitor_loop(
-            bot=bot,
-            session=session,
-            monitor=monitor,
-            admin_ids=admin_ids,
-        ),
+        _drop_monitor_loop(bot=bot, session=session, monitor=monitor),
         name=f"drop-monitor-{task_id}",
     )
     monitor.asyncio_task = asyncio_task
@@ -234,8 +229,9 @@ async def _drop_monitor_loop(
     bot: Bot,
     session: aiohttp.ClientSession,
     monitor: DropMonitorTask,
-    admin_ids: List[int],
 ) -> None:
+    """Poll the afisha page until shows appear for the target month, then
+    notify only the task owner and exit."""
     interval = settings.parse_interval_sec
 
     logger.info(
@@ -263,7 +259,7 @@ async def _drop_monitor_loop(
                 )
                 await _send_drop_notification(
                     bot=bot,
-                    admin_ids=admin_ids,
+                    user_id=monitor.user_id,
                     monitor=monitor,
                     shows=shows,
                 )
@@ -290,16 +286,17 @@ async def _drop_monitor_loop(
     monitor.active = False
     drop_task_storage.remove(monitor.task_id)
     if monitor.notified:
-        await set_monitor_status(monitor.task_id, "notified")
+        await set_monitor_status_by_id(monitor.monitor_id, "notified")
     logger.info("[%s] Drop-monitoring loop exited.", monitor.task_id)
 
 
 async def _send_drop_notification(
     bot: Bot,
-    admin_ids: List[int],
+    user_id: int,
     monitor: DropMonitorTask,
     shows: List[ShowInfo],
 ) -> None:
+    """Send a drop-notification to the single user who owns this task."""
     month_name = next_month_name_ru(monitor.target_month)
 
     text = (
@@ -310,38 +307,41 @@ async def _send_drop_notification(
         f'<a href="{monitor.afisha_url}">Перейти к афише</a>'
     )
 
-    for admin_id in admin_ids:
-        try:
-            await bot.send_message(
-                chat_id=admin_id,
-                text=text,
-                parse_mode="HTML",
-                disable_web_page_preview=True,
-            )
-            logger.info(
-                "Drop notification sent to admin %d | %s | %d-%02d",
-                admin_id, monitor.theatre_name,
-                monitor.target_year, monitor.target_month,
-            )
-        except Exception as exc:
-            logger.error(
-                "Failed to send drop notification to admin %d: %s",
-                admin_id, exc,
-            )
+    try:
+        await bot.send_message(
+            chat_id=user_id,
+            text=text,
+            parse_mode="HTML",
+            disable_web_page_preview=True,
+        )
+        logger.info(
+            "Drop notification sent to user %d | %s | %d-%02d",
+            user_id, monitor.theatre_name,
+            monitor.target_year, monitor.target_month,
+        )
+    except TelegramForbiddenError:
+        logger.warning(
+            "User %d blocked the bot — drop notification skipped.", user_id,
+        )
+    except Exception as exc:
+        logger.error(
+            "Failed to send drop notification to user %d: %s", user_id, exc,
+        )
 
     monitor.notified = True
 
 
 # ---------------------------------------------------------------------------
-# Core monitoring loop (existing)
+# Core monitoring loop
 # ---------------------------------------------------------------------------
 
 async def _monitor_loop(
     bot: Bot,
     session: aiohttp.ClientSession,
     monitor: MonitorTask,
-    admin_ids: List[int],
 ) -> None:
+    """Poll seat availability for a single show.  When seats appear,
+    notify only the task owner, then stop."""
     show = monitor.show
     interval = settings.parse_interval_sec
 
@@ -366,12 +366,16 @@ async def _monitor_loop(
                     "[%s] Seats available for '%s': %d seats",
                     monitor.task_id, show.title, len(seats),
                 )
+                monitor.notified = True
                 await _send_notification(
                     bot=bot,
-                    admin_ids=admin_ids,
+                    user_id=monitor.user_id,
                     show=show,
                     seats=seats,
                 )
+                await set_monitor_status_by_id(monitor.monitor_id, "notified")
+                monitor.active = False
+                break
             else:
                 logger.debug(
                     "[%s] No seats for '%s' yet.", monitor.task_id, show.title
@@ -390,32 +394,34 @@ async def _monitor_loop(
             await asyncio.sleep(interval)
 
     monitor.active = False
-    if monitor.notified:
-        await set_monitor_status(monitor.task_id, "notified")
     logger.info("[%s] Monitoring loop exited for '%s'.", monitor.task_id, show.title)
 
 
 async def _send_notification(
     bot: Bot,
-    admin_ids: List[int],
+    user_id: int,
     show: ShowInfo,
     seats: list,
 ) -> None:
+    """Send a seat-availability notification to the single user who owns this task."""
     text = build_notification_text(show=show, seats=seats)
 
-    for admin_id in admin_ids:
-        try:
-            await bot.send_message(
-                chat_id=admin_id,
-                text=text,
-                parse_mode="HTML",
-                disable_web_page_preview=True,
-            )
-            logger.info(
-                "Notification sent to admin %d for show '%s'",
-                admin_id, show.title,
-            )
-        except Exception as exc:
-            logger.error(
-                "Failed to send notification to admin %d: %s", admin_id, exc
-            )
+    try:
+        await bot.send_message(
+            chat_id=user_id,
+            text=text,
+            parse_mode="HTML",
+            disable_web_page_preview=True,
+        )
+        logger.info(
+            "Notification sent to user %d for show '%s'",
+            user_id, show.title,
+        )
+    except TelegramForbiddenError:
+        logger.warning(
+            "User %d blocked the bot — notification skipped.", user_id,
+        )
+    except Exception as exc:
+        logger.error(
+            "Failed to send notification to user %d: %s", user_id, exc,
+        )
