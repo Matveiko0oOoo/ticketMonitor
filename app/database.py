@@ -22,7 +22,7 @@ from sqlalchemy import (
     Index,
     text,
 )
-from sqlalchemy import Table, MetaData, select, insert, update
+from sqlalchemy import Table, MetaData, func, select, insert, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncConnection
 
@@ -273,6 +273,25 @@ async def get_all_active_monitors() -> List[Dict[str, Any]]:
         )
         rows = result.mappings().all()
         return [dict(r) for r in rows]
+
+
+async def get_monitor_stats() -> Dict[str, int]:
+    """Return system stats: active monitor count and unique user count."""
+    engine = await get_engine()
+    async with engine.connect() as conn:
+        active = await conn.execute(
+            select(func.count())
+            .where(monitors.c.status == "active")
+        )
+        active_count = active.scalar() or 0
+
+        users = await conn.execute(
+            select(func.count(func.distinct(monitors.c.user_id)))
+            .where(monitors.c.status == "active")
+        )
+        user_count = users.scalar() or 0
+
+    return {"active_monitors": active_count, "active_users": user_count}
 
 
 async def get_monitor_by_task_id(task_id: str) -> Optional[Dict[str, Any]]:

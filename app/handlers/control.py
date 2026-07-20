@@ -20,6 +20,7 @@ from aiogram.types import (
 import datetime
 
 from app.calendar_widget import build_main_menu_markup
+from app.config import get_settings
 from app.handlers.common import CancelMonitorCallback, IsAllowedUser
 from app.monitor import (
     cancel_monitor_by_id,
@@ -35,6 +36,7 @@ from app.utils.date_calc import next_month_name_ru
 
 logger = logging.getLogger(__name__)
 router = Router()
+settings = get_settings()
 
 
 # ---------------------------------------------------------------------------
@@ -102,7 +104,20 @@ INFO_TEXT = (
 
 @router.message(Command("info"), IsAllowedUser())
 async def cmd_info(message: Message) -> None:
-    await message.answer(INFO_TEXT, parse_mode="HTML", disable_web_page_preview=True)
+    user_id = message.from_user.id if message.from_user else 0
+    is_admin = user_id == settings.admin_id
+
+    extra = ""
+    if is_admin:
+        extra = (
+            "/admin_text — Рассылка сообщения всем пользователям\n"
+            "/stats — Статистика системы\n"
+        )
+
+    text = INFO_TEXT + (
+        "\n\n" + extra if extra else ""
+    )
+    await message.answer(text, parse_mode="HTML", disable_web_page_preview=True)
 
 
 # ---------------------------------------------------------------------------

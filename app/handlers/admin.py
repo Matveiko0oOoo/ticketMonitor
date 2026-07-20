@@ -10,6 +10,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message
 
 from app.config import get_settings
+from app.database import get_monitor_stats
 from app.handlers.common import IsAdmin
 
 logger = logging.getLogger(__name__)
@@ -96,3 +97,19 @@ async def cb_broadcast_cancel(message: Message, state: FSMContext) -> None:
         "\u274C Рассылка отменена.",
         parse_mode="HTML",
     )
+
+
+# ---------------------------------------------------------------------------
+# /stats
+# ---------------------------------------------------------------------------
+
+@router.message(Command("stats"), IsAdmin())
+async def cmd_stats(message: Message) -> None:
+    """Show system statistics for the admin."""
+    stats = await get_monitor_stats()
+    text = (
+        "\U0001F4CA <b>Статистика системы</b>\n\n"
+        f"\U0001F7E2 Активных мониторингов: <b>{stats['active_monitors']}</b>\n"
+        f"\U0001F464 Пользователей в поиске: <b>{stats['active_users']}</b>"
+    )
+    await message.answer(text, parse_mode="HTML")
