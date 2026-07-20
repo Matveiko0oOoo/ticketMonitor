@@ -17,6 +17,9 @@ from aiogram.types import (
     Message,
 )
 
+import datetime
+
+from app.calendar_widget import build_main_menu_markup
 from app.handlers.common import CancelMonitorCallback, IsAllowedUser
 from app.monitor import (
     cancel_monitor_by_id,
@@ -312,13 +315,8 @@ MAIN_MENU_TEXT = (
 
 
 def _build_main_keyboard() -> InlineKeyboardMarkup:
-    buttons = [
-        [InlineKeyboardButton(text="🎭 Новый мониторинг", callback_data="main:monitor")],
-        [InlineKeyboardButton(text="📅 Старт продаж", callback_data="main:drop")],
-        [InlineKeyboardButton(text="📋 Активные задачи", callback_data="main:status")],
-        [InlineKeyboardButton(text="⛔ Остановить задачи", callback_data="main:stop")],
-    ]
-    return InlineKeyboardMarkup(inline_keyboard=buttons)
+    today = datetime.date.today()
+    return build_main_menu_markup(today.year, today.month)
 
 
 async def _show_main_menu(message: Message) -> None:

@@ -68,3 +68,9 @@ class DropMonitorFSM(StatesGroup):
 class CancelMonitorCallback(CallbackData, prefix="cancel_mon"):
     monitor_id: int
     monitor_type: str  # "seat" or "drop"
+
+
+class CalendarNavCallback(CallbackData, prefix="cal_nav"):
+    action: str    # "prev", "next", "ignore"
+    year: int
+    month: int
