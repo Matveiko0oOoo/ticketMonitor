@@ -50,7 +50,6 @@ async def cmd_drop_monitoring(message: Message, state: FSMContext) -> None:
     await _show_theatre_menu(message, state)
 
 
-# Also register for the CamelCase version the user asked for
 @router.message(Command("dropMonitoring"), IsAllowedUser())
 async def cmd_drop_monitoring_alias(message: Message, state: FSMContext) -> None:
     await cmd_drop_monitoring(message, state)
@@ -247,6 +246,7 @@ async def _confirm_and_launch(
     afisha_url: str = data["afisha_url"]
     target_year: int = data["target_year"]
     target_month: int = data["target_month"]
+    user_id = callback.from_user.id if callback.from_user else 0
     month_name = next_month_name_ru(target_month)
 
     existing = _find_existing_drop_task(theatre_key)
@@ -270,6 +270,7 @@ async def _confirm_and_launch(
         afisha_url=afisha_url,
         target_year=target_year,
         target_month=target_month,
+        user_id=user_id,
         admin_ids=settings.admin_ids_list,
     )
 
@@ -283,8 +284,8 @@ async def _confirm_and_launch(
     )
 
     logger.info(
-        "Drop-monitoring launched | theatre=%s | target=%d-%02d | task=%s",
-        theatre_key, target_year, target_month, monitor.task_id,
+        "Drop-monitoring launched | user=%d | theatre=%s | target=%d-%02d | task=%s",
+        user_id, theatre_key, target_year, target_month, monitor.task_id,
     )
 
     await state.clear()

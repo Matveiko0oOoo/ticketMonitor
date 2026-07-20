@@ -17,3 +17,6 @@ build/
 
 # Docker
 .dockerignore
+
+# PostgreSQL data volume
+database/

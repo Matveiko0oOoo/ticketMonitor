@@ -123,10 +123,8 @@ async def _build_month_keyboard(
     config = THEATRES[theatre_key]
     afisha_url = config["afisha_url"]
 
-    # Try to detect available months from the afisha page
     months_found: set[int] = set()
 
-    # Dispatch to theatre-specific month detection
     if theatre_key == newtheatre_parser.THEATRE_KEY:
         months_found = await newtheatre_parser.detect_available_months(
             session=session, theatre_key=theatre_key,
@@ -182,7 +180,6 @@ async def _build_month_keyboard(
 
     if months_found:
         year = today.year
-        # Sort months and show only upcoming ones
         for m in sorted(months_found):
             if m < today.month and year == today.year:
                 continue
@@ -192,7 +189,6 @@ async def _build_month_keyboard(
                 [InlineKeyboardButton(text=f"{month_name} {year}", callback_data=cb_data)]
             )
     else:
-        # Fallback: current month + next 5
         for i in range(6):
             month = (today.month - 1 + i) % 12 + 1
             year = today.year + ((today.month - 1 + i) // 12)
@@ -223,7 +219,7 @@ def _month_name_ru(month: int) -> str:
 @router.callback_query(MonitorFSM.choose_month, F.data.startswith("month:"))
 async def cb_choose_month(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer()
-    raw = callback.data.split(":", 1)[1]  # "YYYY-MM"
+    raw = callback.data.split(":", 1)[1]
     year_str, month_str = raw.split("-")
     year, month = int(year_str), int(month_str)
 
@@ -268,7 +264,7 @@ async def cb_choose_mode(
     session: aiohttp.ClientSession,
 ) -> None:
     await callback.answer()
-    mode = callback.data.split(":", 1)[1]  # "single" or "all"
+    mode = callback.data.split(":", 1)[1]
 
     data = await state.get_data()
     theatre_key: str = data["theatre_key"]
@@ -320,6 +316,7 @@ async def _launch_all_shows(
     theatre_key: str,
 ) -> None:
     """Start monitoring tasks for all shows in the selected month."""
+    user_id = callback.from_user.id if callback.from_user else 0
     launched = 0
     for show in shows:
         if len(task_storage.list_active()) >= settings.max_tasks:
@@ -329,7 +326,9 @@ async def _launch_all_shows(
             bot=bot,
             session=session,
             show=show,
+            user_id=user_id,
             admin_ids=settings.admin_ids_list,
+            theatre_key=theatre_key,
         )
         launched += 1
 
@@ -353,7 +352,7 @@ async def _show_show_selector(
 ) -> None:
     """Present a list of individual shows to monitor."""
     buttons = []
-    for show in shows[:30]:  # Telegram limits inline keyboards
+    for show in shows[:30]:
         label = f"{show.date_str} {show.time_str} — {show.title[:40]}"
         buttons.append(
             [InlineKeyboardButton(text=label, callback_data=f"show:{show.event_id}")]
@@ -402,11 +401,16 @@ async def cb_choose_show(
         await state.clear()
         return
 
+    user_id = callback.from_user.id if callback.from_user else 0
+    theatre_key = data.get("theatre_key", "")
+
     monitor = await start_monitor_task(
         bot=bot,
         session=session,
         show=show,
+        user_id=user_id,
         admin_ids=settings.admin_ids_list,
+        theatre_key=theatre_key,
     )
 
     await callback.message.edit_text(
@@ -469,7 +473,7 @@ def _build_theatre_keyboard() -> InlineKeyboardMarkup:
 
 
 # ---------------------------------------------------------------------------
-# Helpers for ShowInfo ↔ dict serialisation (for FSM state storage)
+# Helpers for ShowInfo ↔ dict serialisation
 # ---------------------------------------------------------------------------
 
 def _show_to_dict(s: ShowInfo) -> dict:

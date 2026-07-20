@@ -6,6 +6,7 @@ Wires together:
   - aiohttp shared session (injected via middleware data)
   - FSM MemoryStorage
   - All routers
+  - PostgreSQL initialisation + user seeding + task recovery
   - Logging setup
 """
 from __future__ import annotations
@@ -20,6 +21,7 @@ from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
 
 from app.config import get_settings
+from app.database import auto_add_users, close_db, init_db, recover_active_tasks
 from app.handlers import admin, control, drop_monitoring, menu
 from app.parser import build_session, ensure_tce_login
 
@@ -34,9 +36,9 @@ def configure_logging() -> None:
         datefmt="%Y-%m-%d %H:%M:%S",
         stream=sys.stdout,
     )
-    # Suppress overly verbose third-party loggers
     logging.getLogger("aiohttp").setLevel(logging.WARNING)
     logging.getLogger("aiogram").setLevel(logging.WARNING)
+    logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
 
 
 async def main() -> None:
@@ -52,23 +54,32 @@ async def main() -> None:
     storage = MemoryStorage()
     dp = Dispatcher(storage=storage)
 
-    # Shared aiohttp session — created once, closed on shutdown
-    session = build_session(timeout_sec=settings.request_timeout_sec)
+    # ── Database initialisation ────────────────────────────────────────────
+    await init_db()
+    await auto_add_users(settings.all_allowed_ids)
 
-    # Authenticate on tce.by if credentials are configured
+    # ── Shared aiohttp session ─────────────────────────────────────────────
+    session = build_session(timeout_sec=settings.request_timeout_sec)
     await ensure_tce_login(session)
 
-    # Inject session into handler context via workflow_data
     dp["session"] = session
 
-    # Register routers (order matters: more specific first)
+    # ── Recover active tasks ───────────────────────────────────────────────
+    recovered_seat, recovered_drop = await recover_active_tasks(bot, session)
+    if recovered_seat or recovered_drop:
+        logger.info(
+            "Recovery complete: %d seat + %d drop tasks resumed.",
+            len(recovered_seat), len(recovered_drop),
+        )
+
+    # ── Register routers ───────────────────────────────────────────────────
     dp.include_router(admin.router)
     dp.include_router(menu.router)
     dp.include_router(drop_monitoring.router)
     dp.include_router(control.router)
 
     logger.info(
-        "Bot initialised | admins=%s | interval=%ds",
+        "Bot initialised | users=%s | interval=%ds",
         settings.admin_ids_list,
         settings.parse_interval_sec,
     )
@@ -76,9 +87,10 @@ async def main() -> None:
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
-        logger.info("Shutting down — closing aiohttp session...")
+        logger.info("Shutting down — closing sessions...")
         await session.close()
         await bot.session.close()
+        await close_db()
         logger.info("Shutdown complete.")
 
 

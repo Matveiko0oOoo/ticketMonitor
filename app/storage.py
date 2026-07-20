@@ -1,6 +1,9 @@
 """
 In-memory storage for monitoring tasks and their states.
-Thread-safe via asyncio (single-threaded event loop).
+
+The dataclasses carry a `user_id` field for per-user isolation.
+Persistence is handled by database.py — this module is the runtime
+registry that holds live asyncio.Task references.
 """
 from __future__ import annotations
 
@@ -27,22 +30,20 @@ class ShowInfo:
 class MonitorTask:
     """State for a single background monitoring task."""
 
-    task_id: str                    # unique identifier
+    task_id: str
+    user_id: int
     show: ShowInfo
     asyncio_task: Optional[asyncio.Task] = field(default=None, repr=False)
-    notified: bool = False          # True after first successful notification
+    notified: bool = False
     active: bool = True
 
 
 @dataclass
 class DropMonitorTask:
-    """State for a drop-monitoring background task.
-
-    Tracks the target (year, month) — when shows appear for that
-    month on the theatre's afisha, an alert is dispatched.
-    """
+    """State for a drop-monitoring background task."""
 
     task_id: str
+    user_id: int
     theatre_key: str
     theatre_name: str
     afisha_url: str
@@ -54,7 +55,7 @@ class DropMonitorTask:
 
 
 class TaskStorage:
-    """Central in-memory registry of all active monitoring tasks."""
+    """Central in-memory registry of all active seat-monitoring tasks."""
 
     def __init__(self) -> None:
         self._tasks: Dict[str, MonitorTask] = {}
@@ -70,6 +71,9 @@ class TaskStorage:
 
     def list_active(self) -> List[MonitorTask]:
         return [t for t in self._tasks.values() if t.active]
+
+    def list_active_for_user(self, user_id: int) -> List[MonitorTask]:
+        return [t for t in self._tasks.values() if t.active and t.user_id == user_id]
 
     def all_task_ids(self) -> List[str]:
         return list(self._tasks.keys())
@@ -95,6 +99,9 @@ class DropTaskStorage:
 
     def list_active(self) -> List[DropMonitorTask]:
         return [t for t in self._tasks.values() if t.active]
+
+    def list_active_for_user(self, user_id: int) -> List[DropMonitorTask]:
+        return [t for t in self._tasks.values() if t.active and t.user_id == user_id]
 
     def all_task_ids(self) -> List[str]:
         return list(self._tasks.keys())
