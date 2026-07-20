@@ -68,6 +68,12 @@ class TaskStorage:
     def get(self, task_id: str) -> Optional[MonitorTask]:
         return self._tasks.get(task_id)
 
+    def get_by_monitor_id(self, monitor_id: int) -> Optional[MonitorTask]:
+        for t in self._tasks.values():
+            if t.monitor_id == monitor_id:
+                return t
+        return None
+
     def remove(self, task_id: str) -> None:
         self._tasks.pop(task_id, None)
 
@@ -95,6 +101,12 @@ class DropTaskStorage:
 
     def get(self, task_id: str) -> Optional[DropMonitorTask]:
         return self._tasks.get(task_id)
+
+    def get_by_monitor_id(self, monitor_id: int) -> Optional[DropMonitorTask]:
+        for t in self._tasks.values():
+            if t.monitor_id == monitor_id:
+                return t
+        return None
 
     def remove(self, task_id: str) -> None:
         self._tasks.pop(task_id, None)

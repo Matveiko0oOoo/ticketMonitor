@@ -23,6 +23,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from app.config import get_settings
 from app.database import auto_add_users, close_db, init_db, recover_active_tasks
 from app.handlers import admin, control, drop_monitoring, menu
+from app.monitor import start_cleanup_scheduler
 from app.parser import build_session, ensure_tce_login
 
 settings = get_settings()
@@ -96,6 +97,9 @@ async def main() -> None:
             len(recovered_seat), len(recovered_drop),
         )
 
+    # ── Start cleanup scheduler ──────────────────────────────────────────
+    cleanup_task = start_cleanup_scheduler()
+
     # ── Register routers ───────────────────────────────────────────────────
     dp.include_router(admin.router)
     dp.include_router(menu.router)
@@ -111,6 +115,12 @@ async def main() -> None:
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
+        logger.info("Shutting down — stopping cleanup scheduler...")
+        cleanup_task.cancel()
+        try:
+            await cleanup_task
+        except asyncio.CancelledError:
+            pass
         logger.info("Shutting down — closing sessions...")
         await session.close()
         await bot.session.close()

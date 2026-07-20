@@ -16,12 +16,13 @@ from sqlalchemy import (
     Integer,
     BigInteger,
     String,
+    Date,
     DateTime,
     Text,
     Index,
     text,
 )
-from sqlalchemy import Table, MetaData, select, insert, update
+from sqlalchemy import Table, MetaData, func, select, insert, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncConnection
 
@@ -63,6 +64,7 @@ monitors = Table(
     Column("event_id", String(64)),
     Column("show_data", Text),                            # JSON-serialised ShowInfo
     Column("status", String(16), nullable=False, server_default=text("'active'")),
+    Column("event_date", Date),                           # show date or 1st of target month
     Column("created_at", DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)),
 )
 
@@ -87,10 +89,45 @@ async def get_engine():
 
 
 async def init_db() -> None:
-    """Create all tables if they do not exist."""
+    """Create all tables if they do not exist.
+
+    Also migrates existing tables: adds event_date column and backfills
+    it from existing data if missing.
+    """
     engine = await get_engine()
     async with engine.begin() as conn:
         await conn.run_sync(metadata.create_all)
+
+        # Migration: add event_date if the column does not exist yet
+        await conn.execute(
+            text("ALTER TABLE monitors ADD COLUMN IF NOT EXISTS event_date DATE")
+        )
+
+        # Backfill event_date for rows where it is NULL
+        await conn.execute(
+            text(
+                """
+                UPDATE monitors
+                SET event_date = (
+                    CASE
+                        WHEN type = 'seat' AND show_data IS NOT NULL
+                            THEN TO_DATE(show_data::json ->> 'date_str', 'DD.MM.YYYY')
+                        WHEN type = 'drop' AND target_year IS NOT NULL AND target_month IS NOT NULL
+                            THEN DATE(
+                                CAST(target_year AS TEXT) || '-'
+                                || CAST(target_month AS TEXT) || '-01'
+                            )
+                    END
+                )
+                WHERE event_date IS NULL
+                    AND (
+                        (type = 'seat' AND show_data IS NOT NULL)
+                        OR (type = 'drop' AND target_year IS NOT NULL AND target_month IS NOT NULL)
+                    )
+                """
+            )
+        )
+
     logger.info("Database tables initialised.")
 
 
@@ -129,6 +166,7 @@ async def add_seat_monitor(
     theatre_key: str,
 ) -> int:
     """Insert a seat-monitor row and return its primary key (monitors.id)."""
+    event_date = _parse_show_date(show.date_str)
     engine = await get_engine()
     async with engine.begin() as conn:
         result = await conn.execute(
@@ -143,6 +181,7 @@ async def add_seat_monitor(
                 target_month=None,
                 event_id=show.event_id,
                 show_data=json.dumps(_show_to_dict(show), ensure_ascii=False),
+                event_date=event_date,
                 status="active",
             )
             .returning(monitors.c.id)
@@ -159,6 +198,8 @@ async def add_drop_monitor(
     target_month: int,
 ) -> int:
     """Insert a drop-monitor row and return its primary key (monitors.id)."""
+    from datetime import date as date_type
+    event_date = date_type(target_year, target_month, 1)
     engine = await get_engine()
     async with engine.begin() as conn:
         result = await conn.execute(
@@ -173,6 +214,7 @@ async def add_drop_monitor(
                 target_month=target_month,
                 event_id=None,
                 show_data=None,
+                event_date=event_date,
                 status="active",
             )
             .returning(monitors.c.id)
@@ -231,6 +273,25 @@ async def get_all_active_monitors() -> List[Dict[str, Any]]:
         )
         rows = result.mappings().all()
         return [dict(r) for r in rows]
+
+
+async def get_monitor_stats() -> Dict[str, int]:
+    """Return system stats: active monitor count and unique user count."""
+    engine = await get_engine()
+    async with engine.connect() as conn:
+        active = await conn.execute(
+            select(func.count())
+            .where(monitors.c.status == "active")
+        )
+        active_count = active.scalar() or 0
+
+        users = await conn.execute(
+            select(func.count(func.distinct(monitors.c.user_id)))
+            .where(monitors.c.status == "active")
+        )
+        user_count = users.scalar() or 0
+
+    return {"active_monitors": active_count, "active_users": user_count}
 
 
 async def get_monitor_by_task_id(task_id: str) -> Optional[Dict[str, Any]]:
@@ -344,6 +405,75 @@ async def recover_active_tasks(
         logger.info("No active tasks to recover.")
 
     return seat_tasks, drop_tasks
+
+
+# ---------------------------------------------------------------------------
+# Cleanup — expire past monitors
+# ---------------------------------------------------------------------------
+
+async def cleanup_expired_monitors() -> int:
+    """
+    Find all active monitors whose event_date is strictly before today,
+    cancel their running asyncio tasks, and set status to 'stopped'.
+
+    Returns the number of monitors cleaned up.
+    """
+    from datetime import date as date_type
+
+    today = date_type.today()
+    engine = await get_engine()
+
+    # 1. Fetch expired active monitors
+    async with engine.connect() as conn:
+        result = await conn.execute(
+            select(
+                monitors.c.id,
+                monitors.c.task_id,
+                monitors.c.type,
+            )
+            .where(monitors.c.status == "active")
+            .where(monitors.c.event_date < today)
+        )
+        expired = result.mappings().all()
+
+    if not expired:
+        return 0
+
+    # 2. Cancel in-memory asyncio tasks for each expired monitor
+    for row in expired:
+        task_id = row["task_id"]
+        if row["type"] == "seat":
+            monitor = task_storage.get(task_id)
+        else:
+            monitor = drop_task_storage.get(task_id)
+
+        if monitor is not None:
+            monitor.active = False
+            if monitor.asyncio_task and not monitor.asyncio_task.done():
+                monitor.asyncio_task.cancel()
+            if row["type"] == "seat":
+                task_storage.remove(task_id)
+            else:
+                drop_task_storage.remove(task_id)
+
+    # 3. Bulk-update status in DB
+    ids = [r["id"] for r in expired]
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(monitors)
+            .where(monitors.c.id.in_(ids))
+            .values(status="stopped")
+        )
+
+    logger.info("Cleaned up %d expired monitor(s).", len(expired))
+    return len(expired)
+
+
+def _parse_show_date(date_str: str):
+    """Parse 'DD.MM.YYYY' into a Python date object."""
+    from datetime import date as date_type
+    parts = date_str.split(".")
+    return date_type(int(parts[2]), int(parts[1]), int(parts[0]))
 
 
 # ---------------------------------------------------------------------------

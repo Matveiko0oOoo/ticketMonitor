@@ -17,8 +17,13 @@ from aiogram.types import (
     Message,
 )
 
-from app.handlers.common import IsAllowedUser
+import datetime
+
+from app.calendar_widget import build_main_menu_markup
+from app.config import get_settings
+from app.handlers.common import CancelMonitorCallback, IsAllowedUser
 from app.monitor import (
+    cancel_monitor_by_id,
     stop_all_drop_tasks,
     stop_all_drop_tasks_for_user,
     stop_all_tasks,
@@ -31,6 +36,7 @@ from app.utils.date_calc import next_month_name_ru
 
 logger = logging.getLogger(__name__)
 router = Router()
+settings = get_settings()
 
 
 # ---------------------------------------------------------------------------
@@ -98,7 +104,20 @@ INFO_TEXT = (
 
 @router.message(Command("info"), IsAllowedUser())
 async def cmd_info(message: Message) -> None:
-    await message.answer(INFO_TEXT, parse_mode="HTML", disable_web_page_preview=True)
+    user_id = message.from_user.id if message.from_user else 0
+    is_admin = user_id == settings.admin_id
+
+    extra = ""
+    if is_admin:
+        extra = (
+            "/admin_text — Рассылка сообщения всем пользователям\n"
+            "/stats — Статистика системы\n"
+        )
+
+    text = INFO_TEXT + (
+        "\n\n" + extra if extra else ""
+    )
+    await message.answer(text, parse_mode="HTML", disable_web_page_preview=True)
 
 
 # ---------------------------------------------------------------------------
@@ -112,39 +131,54 @@ async def cmd_status(message: Message) -> None:
     tasks = task_storage.list_active_for_user(user_id)
     drop_tasks = drop_task_storage.list_active_for_user(user_id)
 
-    lines: list[str] = []
-
-    if tasks:
-        lines.append("<b>Активные задачи мониторинга билетов:</b>\n")
-        for t in tasks:
-            notified_mark = " [уведомлено]" if t.notified else ""
-            lines.append(
-                f"• <code>{t.task_id}</code>{notified_mark}\n"
-                f"  {t.show.theatre_name}\n"
-                f"  <b>{t.show.title}</b>\n"
-                f"  {t.show.date_str} {t.show.time_str}"
-            )
-
-    if drop_tasks:
-        if lines:
-            lines.append("")
-        lines.append("<b>Активные задачи отслеживания продаж:</b>\n")
-        for t in drop_tasks:
-            month_name = next_month_name_ru(t.target_month)
-            lines.append(
-                f"• <code>{t.task_id}</code>\n"
-                f"  {t.theatre_name}\n"
-                f"  Цель: {month_name} {t.target_year}"
-            )
-
-    if not lines:
+    if not tasks and not drop_tasks:
         await message.answer(
             "Активных задач нет.",
             parse_mode="HTML",
         )
+        await _show_main_menu(message)
         return
 
-    await message.answer("\n\n".join(lines), parse_mode="HTML")
+    if tasks:
+        await message.answer("<b>Активные задачи мониторинга билетов:</b>", parse_mode="HTML")
+        for t in tasks:
+            notified_mark = " [уведомлено]" if t.notified else ""
+            text = (
+                f"<b>{t.show.title}</b>\n"
+                f"{t.show.theatre_name}\n"
+                f"{t.show.date_str} {t.show.time_str}\n"
+                f"ID: <code>{t.task_id}</code>{notified_mark}"
+            )
+            kb = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(
+                    text="❌ Отменить",
+                    callback_data=CancelMonitorCallback(
+                        monitor_id=t.monitor_id, monitor_type="seat",
+                    ).pack(),
+                )
+            ]])
+            await message.answer(text, reply_markup=kb, parse_mode="HTML")
+
+    if drop_tasks:
+        await message.answer("<b>Активные задачи отслеживания продаж:</b>", parse_mode="HTML")
+        for t in drop_tasks:
+            month_name = next_month_name_ru(t.target_month)
+            text = (
+                f"{t.theatre_name}\n"
+                f"Цель: {month_name} {t.target_year}\n"
+                f"ID: <code>{t.task_id}</code>"
+            )
+            kb = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(
+                    text="❌ Отменить",
+                    callback_data=CancelMonitorCallback(
+                        monitor_id=t.monitor_id, monitor_type="drop",
+                    ).pack(),
+                )
+            ]])
+            await message.answer(text, reply_markup=kb, parse_mode="HTML")
+
+    await _show_main_menu(message)
 
 
 # ---------------------------------------------------------------------------
@@ -160,6 +194,7 @@ async def cmd_stop(message: Message) -> None:
 
     if not tasks and not drop_tasks:
         await message.answer("Нет активных задач для остановки.", parse_mode="HTML")
+        await _show_main_menu(message)
         return
 
     buttons: list[list[InlineKeyboardButton]] = []
@@ -187,6 +222,9 @@ async def cmd_stop(message: Message) -> None:
         )
 
     total = len(tasks) + len(drop_tasks)
+    buttons.append(
+        [InlineKeyboardButton(text="◀ На главную", callback_data="main:back")]
+    )
     kb = InlineKeyboardMarkup(inline_keyboard=buttons)
     await message.answer(
         f"Активных задач: <b>{total}</b>. Выберите действие:",
@@ -255,3 +293,46 @@ async def cb_stop_drop_task(callback: CallbackQuery) -> None:
             f"Задача <code>{task_id}</code> не найдена (возможно, уже завершена).",
             parse_mode="HTML",
         )
+
+
+# ---------------------------------------------------------------------------
+# Cancel monitor inline button handler (from /status)
+# ---------------------------------------------------------------------------
+
+@router.callback_query(CancelMonitorCallback.filter(), IsAllowedUser())
+async def cb_cancel_monitor(callback: CallbackQuery) -> None:
+    """Handle the cancel button pressed from a /status task card."""
+    data = CancelMonitorCallback.unpack(callback.data)
+    success = await cancel_monitor_by_id(data.monitor_id, data.monitor_type)
+
+    if success:
+        await callback.answer("✅ Мониторинг отменён!")
+        await callback.message.edit_text(
+            "<s>❌ Мониторинг отменён</s>",
+            parse_mode="HTML",
+        )
+    else:
+        await callback.answer("❌ Задача не найдена", show_alert=True)
+        await callback.message.edit_text(
+            "Задача не найдена (возможно, уже отменена).",
+            parse_mode="HTML",
+        )
+
+
+# ---------------------------------------------------------------------------
+# Показать главное меню (для /status, /stop)
+# ---------------------------------------------------------------------------
+
+MAIN_MENU_TEXT = (
+    "<b>Система мониторинга билетов</b>\n\n"
+    "Бот отслеживает наличие билетов в театры и уведомляет при их появлении."
+)
+
+
+def _build_main_keyboard() -> InlineKeyboardMarkup:
+    today = datetime.date.today()
+    return build_main_menu_markup(today.year, today.month)
+
+
+async def _show_main_menu(message: Message) -> None:
+    await message.answer(MAIN_MENU_TEXT, reply_markup=_build_main_keyboard(), parse_mode="HTML")

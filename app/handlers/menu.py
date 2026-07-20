@@ -26,7 +26,14 @@ from aiogram.types import (
 )
 
 from app.config import get_settings
-from app.handlers.common import IsAllowedUser, MonitorFSM
+from app.calendar_widget import build_main_menu_markup
+from app.handlers.common import (
+    CalendarNavCallback,
+    CancelMonitorCallback,
+    DropMonitorFSM,
+    IsAllowedUser,
+    MonitorFSM,
+)
 from app.monitor import start_monitor_task
 from app.parser import THEATRES, ShowInfo, fetch_afisha
 from app.parsers import newtheatre as newtheatre_parser
@@ -37,7 +44,8 @@ from app.parsers import rustheatre as rustheatre_parser
 from app.parsers import musicaltheatre as musicaltheatre_parser
 from app.parsers import puppetminsk as puppetminsk_parser
 from bs4 import BeautifulSoup
-from app.storage import task_storage
+from app.storage import drop_task_storage, task_storage
+from app.utils.date_calc import next_month_name_ru
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -49,18 +57,18 @@ settings = get_settings()
 
 WELCOME_TEXT = (
     "<b>Система мониторинга билетов</b>\n\n"
-    "Бот отслеживает наличие билетов в театры и уведомляет при их появлении.\n\n"
-    "Выберите действие:\n"
-    "• /start — настроить новый мониторинг\n"
-    "• /dropMonitoring — отслеживать старт продаж на новый месяц\n"
-    "• /status — активные задачи\n"
-    "• /stop — остановить задачи"
+    "Бот отслеживает наличие билетов в театры и уведомляет при их появлении."
 )
 
 ACCESS_DENIED_TEXT = (
     "<b>Доступ запрещён.</b>\n"
     "Данный бот предназначен для авторизованных пользователей."
 )
+
+
+def _build_main_keyboard() -> InlineKeyboardMarkup:
+    today = datetime.date.today()
+    return build_main_menu_markup(today.year, today.month)
 
 
 @router.message(CommandStart())
@@ -74,8 +82,7 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
         return
 
     await state.clear()
-    await message.answer(WELCOME_TEXT, parse_mode="HTML")
-    await _show_theatre_menu(message, state)
+    await message.answer(WELCOME_TEXT, reply_markup=_build_main_keyboard(), parse_mode="HTML")
 
 
 async def _show_theatre_menu(message: Message, state: FSMContext) -> None:
@@ -83,9 +90,191 @@ async def _show_theatre_menu(message: Message, state: FSMContext) -> None:
         [InlineKeyboardButton(text=THEATRES[key]["display_name"], callback_data=f"theatre:{key}")]
         for key in THEATRES
     ]
+    buttons.append(
+        [InlineKeyboardButton(text="◀ На главную", callback_data="main:back")]
+    )
     kb = InlineKeyboardMarkup(inline_keyboard=buttons)
     await message.answer("Выберите театр:", reply_markup=kb, parse_mode="HTML")
     await state.set_state(MonitorFSM.choose_theatre)
+
+
+async def _show_drop_theatre_menu(message: Message, state: FSMContext) -> None:
+    buttons = [
+        [InlineKeyboardButton(
+            text=THEATRES[key]["display_name"],
+            callback_data=f"drop_theatre:{key}",
+        )]
+        for key in THEATRES
+    ]
+    buttons.append(
+        [InlineKeyboardButton(text="◀ На главную", callback_data="main:back")]
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=buttons)
+    await message.answer(
+        "Выберите театр для отслеживания старта продаж:",
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
+    await state.set_state(DropMonitorFSM.choose_theatre)
+
+
+# ---------------------------------------------------------------------------
+# Main-action callback handlers
+# ---------------------------------------------------------------------------
+
+@router.callback_query(F.data == "main:monitor", IsAllowedUser())
+async def cb_main_monitor(callback: CallbackQuery, state: FSMContext) -> None:
+    await callback.answer()
+    await state.clear()
+    await _show_theatre_menu(callback.message, state)
+
+
+@router.callback_query(F.data == "main:drop", IsAllowedUser())
+async def cb_main_drop(callback: CallbackQuery, state: FSMContext) -> None:
+    await callback.answer()
+    await state.clear()
+    await _show_drop_theatre_menu(callback.message, state)
+
+
+@router.callback_query(F.data == "main:status", IsAllowedUser())
+async def cb_main_status(callback: CallbackQuery) -> None:
+    await callback.answer()
+    user_id = callback.from_user.id if callback.from_user else 0
+    tasks = task_storage.list_active_for_user(user_id)
+    drop_tasks = drop_task_storage.list_active_for_user(user_id)
+
+    if not tasks and not drop_tasks:
+        await callback.message.answer(
+            "Активных задач нет.",
+            parse_mode="HTML",
+        )
+        await callback.message.answer(WELCOME_TEXT, reply_markup=_build_main_keyboard(), parse_mode="HTML")
+        return
+
+    if tasks:
+        await callback.message.answer("<b>Активные задачи мониторинга билетов:</b>", parse_mode="HTML")
+        for t in tasks:
+            notified_mark = " [уведомлено]" if t.notified else ""
+            text = (
+                f"<b>{t.show.title}</b>\n"
+                f"{t.show.theatre_name}\n"
+                f"{t.show.date_str} {t.show.time_str}\n"
+                f"ID: <code>{t.task_id}</code>{notified_mark}"
+            )
+            kb = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(
+                    text="❌ Отменить",
+                    callback_data=CancelMonitorCallback(
+                        monitor_id=t.monitor_id, monitor_type="seat",
+                    ).pack(),
+                )
+            ]])
+            await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
+
+    if drop_tasks:
+        await callback.message.answer("<b>Активные задачи отслеживания продаж:</b>", parse_mode="HTML")
+        for t in drop_tasks:
+            month_name = next_month_name_ru(t.target_month)
+            text = (
+                f"{t.theatre_name}\n"
+                f"Цель: {month_name} {t.target_year}\n"
+                f"ID: <code>{t.task_id}</code>"
+            )
+            kb = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(
+                    text="❌ Отменить",
+                    callback_data=CancelMonitorCallback(
+                        monitor_id=t.monitor_id, monitor_type="drop",
+                    ).pack(),
+                )
+            ]])
+            await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
+
+    await callback.message.answer(WELCOME_TEXT, reply_markup=_build_main_keyboard(), parse_mode="HTML")
+
+
+@router.callback_query(F.data == "main:stop", IsAllowedUser())
+async def cb_main_stop(callback: CallbackQuery) -> None:
+    await callback.answer()
+    user_id = callback.from_user.id if callback.from_user else 0
+    tasks = task_storage.list_active_for_user(user_id)
+    drop_tasks = drop_task_storage.list_active_for_user(user_id)
+
+    if not tasks and not drop_tasks:
+        await callback.message.answer(
+            "Нет активных задач для остановки.", parse_mode="HTML",
+        )
+        return
+
+    buttons: list[list[InlineKeyboardButton]] = []
+    if tasks or drop_tasks:
+        buttons.append(
+            [InlineKeyboardButton(text="⛔ Остановить все задачи", callback_data="stopall")]
+        )
+
+    for t in tasks[:20]:
+        short_title = t.show.title[:30]
+        label = f"✕ {short_title} ({t.show.date_str})"
+        buttons.append(
+            [InlineKeyboardButton(text=label, callback_data=f"stoptask:{t.task_id}")]
+        )
+
+    for t in drop_tasks[:10]:
+        month_name = next_month_name_ru(t.target_month)
+        label = f"✕ Drop: {t.theatre_name} ({month_name})"
+        buttons.append(
+            [InlineKeyboardButton(
+                text=label, callback_data=f"stopdrop:{t.task_id}",
+            )]
+        )
+
+    total = len(tasks) + len(drop_tasks)
+    buttons.append(
+        [InlineKeyboardButton(text="◀ На главную", callback_data="main:back")]
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=buttons)
+    await callback.message.answer(
+        f"Активных задач: <b>{total}</b>. Выберите действие:",
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
+
+
+@router.callback_query(F.data == "main:back", IsAllowedUser())
+async def cb_main_back(callback: CallbackQuery, state: FSMContext) -> None:
+    await callback.answer()
+    await state.clear()
+    await callback.message.delete()
+
+
+# ---------------------------------------------------------------------------
+# Calendar navigation
+# ---------------------------------------------------------------------------
+
+@router.callback_query(CalendarNavCallback.filter(), IsAllowedUser())
+async def cb_calendar_nav(callback: CallbackQuery) -> None:
+    data = CalendarNavCallback.unpack(callback.data)
+
+    if data.action == "ignore":
+        await callback.answer()
+        return
+
+    year, month = data.year, data.month
+    if data.action == "prev":
+        month -= 1
+        if month < 1:
+            month = 12
+            year -= 1
+    elif data.action == "next":
+        month += 1
+        if month > 12:
+            month = 1
+            year += 1
+
+    await callback.answer()
+    await callback.message.edit_reply_markup(
+        reply_markup=build_main_menu_markup(year, month),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -467,6 +656,9 @@ def _build_theatre_keyboard() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text=THEATRES[key]["display_name"], callback_data=f"theatre:{key}")]
         for key in THEATRES
     ]
+    buttons.append(
+        [InlineKeyboardButton(text="◀ На главную", callback_data="main:back")]
+    )
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 

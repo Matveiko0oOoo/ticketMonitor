@@ -60,6 +60,9 @@ async def _show_theatre_menu(message: Message, state: FSMContext) -> None:
         )]
         for key in THEATRES
     ]
+    buttons.append(
+        [InlineKeyboardButton(text="◀ На главную", callback_data="main:back")]
+    )
     kb = InlineKeyboardMarkup(inline_keyboard=buttons)
     await message.answer(
         "Выберите театр для отслеживания старта продаж:",
