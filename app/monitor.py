@@ -425,3 +425,33 @@ async def _send_notification(
         logger.error(
             "Failed to send notification to user %d: %s", user_id, exc,
         )
+
+
+# ---------------------------------------------------------------------------
+# Cleanup scheduler — runs once per day
+# ---------------------------------------------------------------------------
+
+async def _cleanup_loop(interval_sec: int = 86400) -> None:
+    """Background loop that runs cleanup_expired_monitors() every interval.
+
+    Default interval is 86400 seconds (24 hours).
+    """
+    from app.database import cleanup_expired_monitors
+
+    while True:
+        await asyncio.sleep(interval_sec)
+        try:
+            cleaned = await cleanup_expired_monitors()
+            if cleaned:
+                logger.info("Cleanup scheduler: %d monitors stopped.", cleaned)
+        except Exception as exc:
+            logger.exception("Cleanup scheduler error: %s", exc)
+
+
+def start_cleanup_scheduler() -> asyncio.Task:
+    """Launch the background cleanup loop and return its asyncio.Task."""
+    loop = asyncio.get_running_loop()
+    task = loop.create_task(_cleanup_loop())
+    task.set_name("cleanup-scheduler")
+    logger.info("Cleanup scheduler started (runs every 24h).")
+    return task
