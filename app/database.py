@@ -127,11 +127,13 @@ async def add_seat_monitor(
     task_id: str,
     show: ShowInfo,
     theatre_key: str,
-) -> None:
+) -> int:
+    """Insert a seat-monitor row and return its primary key (monitors.id)."""
     engine = await get_engine()
     async with engine.begin() as conn:
-        await conn.execute(
-            insert(monitors).values(
+        result = await conn.execute(
+            insert(monitors)
+            .values(
                 user_id=user_id,
                 task_id=task_id,
                 type="seat",
@@ -143,7 +145,9 @@ async def add_seat_monitor(
                 show_data=json.dumps(_show_to_dict(show), ensure_ascii=False),
                 status="active",
             )
+            .returning(monitors.c.id)
         )
+        return result.scalar_one()
 
 
 async def add_drop_monitor(
@@ -153,11 +157,13 @@ async def add_drop_monitor(
     theatre_name: str,
     target_year: int,
     target_month: int,
-) -> None:
+) -> int:
+    """Insert a drop-monitor row and return its primary key (monitors.id)."""
     engine = await get_engine()
     async with engine.begin() as conn:
-        await conn.execute(
-            insert(monitors).values(
+        result = await conn.execute(
+            insert(monitors)
+            .values(
                 user_id=user_id,
                 task_id=task_id,
                 type="drop",
@@ -169,11 +175,24 @@ async def add_drop_monitor(
                 show_data=None,
                 status="active",
             )
+            .returning(monitors.c.id)
+        )
+        return result.scalar_one()
+
+
+async def set_monitor_status_by_id(monitor_id: int, status: str) -> None:
+    """Update monitor status by primary key (monitors.id)."""
+    engine = await get_engine()
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(monitors)
+            .where(monitors.c.id == monitor_id)
+            .values(status=status)
         )
 
 
 async def set_monitor_status(task_id: str, status: str) -> None:
-    """Update status: 'stopped', 'notified', etc."""
+    """Update monitor status by task_id."""
     engine = await get_engine()
     async with engine.begin() as conn:
         await conn.execute(
@@ -259,13 +278,13 @@ async def recover_active_tasks(
                     task_id=task_id,
                     user_id=row["user_id"],
                     show=show,
+                    monitor_id=row["id"],
                 )
                 asyncio_task = asyncio.create_task(
                     _monitor_loop(
                         bot=bot,
                         session=session,
                         monitor=monitor,
-                        admin_ids=settings.admin_ids_list,
                     ),
                     name=f"monitor-{task_id}",
                 )
@@ -288,6 +307,7 @@ async def recover_active_tasks(
                     afisha_url="",  # reconstructed below
                     target_year=row["target_year"],
                     target_month=row["target_month"],
+                    monitor_id=row["id"],
                 )
                 # Restore afisha_url from THEATRES config
                 from app.parser import THEATRES
@@ -299,7 +319,6 @@ async def recover_active_tasks(
                         bot=bot,
                         session=session,
                         monitor=monitor,
-                        admin_ids=settings.admin_ids_list,
                     ),
                     name=f"drop-monitor-{task_id}",
                 )

@@ -15,7 +15,6 @@ from aiogram.types import (
     Message,
 )
 
-from app.config import get_settings
 from app.handlers.common import DropMonitorFSM, IsAllowedUser
 from app.monitor import start_drop_monitor_task, stop_drop_monitor_task
 from app.parser import THEATRES
@@ -37,8 +36,6 @@ from app.utils.date_calc import (
 
 logger = logging.getLogger(__name__)
 router = Router()
-settings = get_settings()
-
 
 # ---------------------------------------------------------------------------
 # /dropMonitoring
@@ -271,7 +268,6 @@ async def _confirm_and_launch(
         target_year=target_year,
         target_month=target_month,
         user_id=user_id,
-        admin_ids=settings.admin_ids_list,
     )
 
     await callback.message.edit_text(

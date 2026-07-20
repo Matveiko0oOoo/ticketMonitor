@@ -327,7 +327,6 @@ async def _launch_all_shows(
             session=session,
             show=show,
             user_id=user_id,
-            admin_ids=settings.admin_ids_list,
             theatre_key=theatre_key,
         )
         launched += 1
@@ -409,7 +408,6 @@ async def cb_choose_show(
         session=session,
         show=show,
         user_id=user_id,
-        admin_ids=settings.admin_ids_list,
         theatre_key=theatre_key,
     )
 

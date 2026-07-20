@@ -33,6 +33,7 @@ class MonitorTask:
     task_id: str
     user_id: int
     show: ShowInfo
+    monitor_id: int = 0            # DB primary key (monitors.id)
     asyncio_task: Optional[asyncio.Task] = field(default=None, repr=False)
     notified: bool = False
     active: bool = True
@@ -49,6 +50,7 @@ class DropMonitorTask:
     afisha_url: str
     target_year: int
     target_month: int
+    monitor_id: int = 0            # DB primary key (monitors.id)
     asyncio_task: Optional[asyncio.Task] = field(default=None, repr=False)
     notified: bool = False
     active: bool = True
