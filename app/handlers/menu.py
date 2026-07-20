@@ -229,7 +229,7 @@ async def cb_main_stop(callback: CallbackQuery) -> None:
 async def cb_main_back(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer()
     await state.clear()
-    await callback.message.answer(WELCOME_TEXT, reply_markup=_build_main_keyboard(), parse_mode="HTML")
+    await callback.message.delete()
 
 
 # ---------------------------------------------------------------------------
