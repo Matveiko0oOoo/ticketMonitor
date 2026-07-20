@@ -1,3 +1,9 @@
+volumes:
+  pg_data:
+    name: ticket-monitor-pg-data
+  bot_logs:
+    name: ticket-monitor-logs
+
 services:
   db:
     image: postgres:18-alpine
@@ -10,7 +16,7 @@ services:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: ticketmonitor
     volumes:
-      - /home/user/matsvei/ticketMonitor/database:/var/lib/postgresql
+      - pg_data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d ticketmonitor"]
       interval: 5s
@@ -34,6 +40,9 @@ services:
       db:
         condition: service_healthy
 
+    volumes:
+      - bot_logs:/app/logs
+
     deploy:
       resources:
         limits:
@@ -44,10 +53,10 @@ services:
           memory: 64M
 
     logging:
-      driver: "json-file"
+      driver: "local"
       options:
         max-size: "10m"
-        max-file: "3"
+        max-file: "5"
 
     healthcheck:
       test: ["CMD-SHELL", "pgrep -f 'python main.py' || exit 1"]

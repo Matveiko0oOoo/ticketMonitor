@@ -29,13 +29,37 @@ settings = get_settings()
 
 
 def configure_logging() -> None:
-    """Configure root logger with level from settings."""
-    logging.basicConfig(
-        level=settings.numeric_log_level,
-        format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
+    """Configure root logger with level from settings.
+
+    Writes to stdout (Docker logs) and to a rotating file in /app/logs/
+    so logs survive container removal.
+    """
+    import os
+    from logging.handlers import RotatingFileHandler
+
+    log_format = logging.Formatter(
+        "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
-        stream=sys.stdout,
     )
+
+    root = logging.getLogger()
+    root.setLevel(settings.numeric_log_level)
+
+    stdout_handler = logging.StreamHandler(sys.stdout)
+    stdout_handler.setFormatter(log_format)
+    root.addHandler(stdout_handler)
+
+    log_dir = "/app/logs"
+    os.makedirs(log_dir, exist_ok=True)
+    file_handler = RotatingFileHandler(
+        os.path.join(log_dir, "bot.log"),
+        maxBytes=5_242_880,  # 5 MB
+        backupCount=5,
+        encoding="utf-8",
+    )
+    file_handler.setFormatter(log_format)
+    root.addHandler(file_handler)
+
     logging.getLogger("aiohttp").setLevel(logging.WARNING)
     logging.getLogger("aiogram").setLevel(logging.WARNING)
     logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)

@@ -289,7 +289,8 @@ async def _drop_monitor_loop(
 
     monitor.active = False
     drop_task_storage.remove(monitor.task_id)
-    await set_monitor_status(monitor.task_id, "notified" if monitor.notified else "stopped")
+    if monitor.notified:
+        await set_monitor_status(monitor.task_id, "notified")
     logger.info("[%s] Drop-monitoring loop exited.", monitor.task_id)
 
 
@@ -389,7 +390,8 @@ async def _monitor_loop(
             await asyncio.sleep(interval)
 
     monitor.active = False
-    await set_monitor_status(monitor.task_id, "notified" if monitor.notified else "stopped")
+    if monitor.notified:
+        await set_monitor_status(monitor.task_id, "notified")
     logger.info("[%s] Monitoring loop exited for '%s'.", monitor.task_id, show.title)
 
 

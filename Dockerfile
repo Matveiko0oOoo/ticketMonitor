@@ -31,6 +31,9 @@ COPY --from=builder /install /usr/local
 COPY app/ ./app/
 COPY main.py .
 
+# Create logs directory with proper ownership for the non-root user
+RUN mkdir -p /app/logs && chown botuser:botuser /app/logs
+
 # Drop privileges
 USER botuser
 

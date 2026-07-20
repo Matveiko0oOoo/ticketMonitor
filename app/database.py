@@ -5,6 +5,7 @@ Uses SQLAlchemy 2.0 async core (no ORM models needed for this schema).
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import datetime, timezone
@@ -21,10 +22,17 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy import Table, MetaData, select, insert, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncConnection
 
 from app.config import get_settings
-from app.storage import DropMonitorTask, MonitorTask, ShowInfo
+from app.storage import (
+    DropMonitorTask,
+    MonitorTask,
+    ShowInfo,
+    drop_task_storage,
+    task_storage,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +113,7 @@ async def auto_add_users(telegram_ids: List[int]) -> None:
     async with engine.begin() as conn:
         for uid in telegram_ids:
             await conn.execute(
-                insert(users).values(telegram_id=uid).on_conflict_do_nothing()
+                pg_insert(users).values(telegram_id=uid).on_conflict_do_nothing()
             )
     logger.info("Auto-added %d user(s) to the database.", len(telegram_ids))
 
