@@ -7,7 +7,7 @@ import logging
 from functools import lru_cache
 from typing import List
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,14 +23,15 @@ class Settings(BaseSettings):
     # Telegram
     bot_token: str
 
-    # Comma-separated admin IDs, e.g. "123456,789012"
-    admin_ids: str
+    # Comma-separated regular user IDs, e.g. "111111,222222"
+    user_ids: str = ""
 
-    # Comma-separated all allowed user IDs, e.g. "111111,222222,333333"
-    allowed_users: str = ""
-
-    # Single admin ID who can send broadcasts
+    # Single admin ID (has access to broadcast and all commands)
     admin_id: int = 0
+
+    # Legacy: comma-separated list of all allowed user IDs
+    # Used only when user_ids is empty (backward compatibility).
+    admin_ids: str = ""
 
     # Monitoring interval in seconds
     parse_interval_sec: int = 60
@@ -48,6 +49,12 @@ class Settings(BaseSettings):
     tce_login: str = ""
     tce_password: str = ""
 
+    @model_validator(mode="after")
+    def _backfill_from_admin_ids(self) -> "Settings":
+        if not self.user_ids and self.admin_ids:
+            self.user_ids = self.admin_ids
+        return self
+
     @field_validator("log_level")
     @classmethod
     def validate_log_level(cls, v: str) -> str:
@@ -57,16 +64,24 @@ class Settings(BaseSettings):
         return level
 
     @property
-    def admin_ids_list(self) -> List[int]:
-        """Return admin IDs as a list of integers."""
-        return [int(uid.strip()) for uid in self.admin_ids.split(",") if uid.strip()]
+    def user_ids_list(self) -> List[int]:
+        """Return regular user IDs as a list of integers."""
+        if not self.user_ids:
+            return []
+        return [int(uid.strip()) for uid in self.user_ids.split(",") if uid.strip()]
 
     @property
-    def allowed_users_list(self) -> List[int]:
-        """Return all allowed user IDs as a list of integers."""
-        if not self.allowed_users:
-            return self.admin_ids_list
-        return [int(uid.strip()) for uid in self.allowed_users.split(",") if uid.strip()]
+    def all_allowed_ids(self) -> List[int]:
+        """Return all allowed user IDs (regular users + admin)."""
+        result = self.user_ids_list
+        if self.admin_id and self.admin_id not in result:
+            result.append(self.admin_id)
+        return result
+
+    @property
+    def admin_ids_list(self) -> List[int]:
+        """Backward-compat alias for all allowed user IDs (users + admin)."""
+        return self.all_allowed_ids
 
     @property
     def numeric_log_level(self) -> int:

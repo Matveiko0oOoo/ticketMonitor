@@ -14,7 +14,7 @@ from aiogram.types import (
     Message,
 )
 
-from app.handlers.common import IsAdmin
+from app.handlers.common import IsAllowedUser
 from app.monitor import (
     stop_all_drop_tasks,
     stop_all_tasks,
@@ -91,7 +91,7 @@ INFO_TEXT = (
 )
 
 
-@router.message(Command("info"), IsAdmin())
+@router.message(Command("info"), IsAllowedUser())
 async def cmd_info(message: Message) -> None:
     await message.answer(INFO_TEXT, parse_mode="HTML", disable_web_page_preview=True)
 
@@ -100,7 +100,7 @@ async def cmd_info(message: Message) -> None:
 # /status
 # ---------------------------------------------------------------------------
 
-@router.message(Command("status"), IsAdmin())
+@router.message(Command("status"), IsAllowedUser())
 async def cmd_status(message: Message) -> None:
     """List all active monitoring tasks."""
     tasks = task_storage.list_active()
@@ -145,7 +145,7 @@ async def cmd_status(message: Message) -> None:
 # /stop
 # ---------------------------------------------------------------------------
 
-@router.message(Command("stop"), IsAdmin())
+@router.message(Command("stop"), IsAllowedUser())
 async def cmd_stop(message: Message) -> None:
     """Show stop options: stop all or pick a specific task."""
     tasks = task_storage.list_active()
@@ -188,7 +188,7 @@ async def cmd_stop(message: Message) -> None:
     )
 
 
-@router.callback_query(F.data == "stopall", IsAdmin())
+@router.callback_query(F.data == "stopall", IsAllowedUser())
 async def cb_stop_all(callback: CallbackQuery) -> None:
     await callback.answer()
     count1 = await stop_all_tasks()
@@ -203,7 +203,7 @@ async def cb_stop_all(callback: CallbackQuery) -> None:
     )
 
 
-@router.callback_query(F.data.startswith("stoptask:"), IsAdmin())
+@router.callback_query(F.data.startswith("stoptask:"), IsAllowedUser())
 async def cb_stop_task(callback: CallbackQuery) -> None:
     await callback.answer()
     task_id = callback.data.split(":", 1)[1]
@@ -225,7 +225,7 @@ async def cb_stop_task(callback: CallbackQuery) -> None:
         )
 
 
-@router.callback_query(F.data.startswith("stopdrop:"), IsAdmin())
+@router.callback_query(F.data.startswith("stopdrop:"), IsAllowedUser())
 async def cb_stop_drop_task(callback: CallbackQuery) -> None:
     await callback.answer()
     task_id = callback.data.split(":", 1)[1]

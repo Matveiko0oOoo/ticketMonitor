@@ -26,7 +26,7 @@ from aiogram.types import (
 )
 
 from app.config import get_settings
-from app.handlers.common import IsAdmin, MonitorFSM
+from app.handlers.common import IsAllowedUser, MonitorFSM
 from app.monitor import start_monitor_task
 from app.parser import THEATRES, ShowInfo, fetch_afisha
 from app.parsers import newtheatre as newtheatre_parser
@@ -68,7 +68,7 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
     """Entry point: show welcome and verify access."""
     user_id = message.from_user.id if message.from_user else 0
 
-    if user_id not in settings.admin_ids_list:
+    if user_id not in settings.all_allowed_ids:
         await message.answer(ACCESS_DENIED_TEXT, parse_mode="HTML")
         logger.warning("Unauthorised access attempt from user_id=%d", user_id)
         return

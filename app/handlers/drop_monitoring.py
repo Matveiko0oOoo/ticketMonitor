@@ -16,7 +16,7 @@ from aiogram.types import (
 )
 
 from app.config import get_settings
-from app.handlers.common import DropMonitorFSM, IsAdmin
+from app.handlers.common import DropMonitorFSM, IsAllowedUser
 from app.monitor import start_drop_monitor_task, stop_drop_monitor_task
 from app.parser import THEATRES
 from app.parsers import (
@@ -44,14 +44,14 @@ settings = get_settings()
 # /dropMonitoring
 # ---------------------------------------------------------------------------
 
-@router.message(Command("drop_monitoring"), IsAdmin())
+@router.message(Command("drop_monitoring"), IsAllowedUser())
 async def cmd_drop_monitoring(message: Message, state: FSMContext) -> None:
     await state.clear()
     await _show_theatre_menu(message, state)
 
 
 # Also register for the CamelCase version the user asked for
-@router.message(Command("dropMonitoring"), IsAdmin())
+@router.message(Command("dropMonitoring"), IsAllowedUser())
 async def cmd_drop_monitoring_alias(message: Message, state: FSMContext) -> None:
     await cmd_drop_monitoring(message, state)
 

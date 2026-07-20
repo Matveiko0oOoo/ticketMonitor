@@ -1,5 +1,5 @@
 """
-Common utilities: access control filter, FSM states.
+Common utilities: access control filters, FSM states.
 """
 from __future__ import annotations
 
@@ -14,22 +14,39 @@ from app.config import get_settings
 settings = get_settings()
 
 
-class IsAdmin(BaseFilter):
+class IsAllowedUser(BaseFilter):
     """
-    Access-control filter: passes only if the sender's ID is in ADMIN_IDS.
+    Access-control filter: passes if the sender's ID is in USER_IDS
+    OR equals ADMIN_ID.
 
-    Works for both Message and CallbackQuery update types so it can be
-    applied uniformly across command handlers and inline-button callbacks.
-
-    Multiple admins are supported via a comma-separated ADMIN_IDS env var:
-      ADMIN_IDS=111111111,222222222,333333333
+    Applied to all user-facing commands (/start, /status, /stop, etc.)
+    to ensure only authorised users can interact with the bot.
     """
 
     async def __call__(
         self, event: Union[Message, CallbackQuery]
     ) -> bool:  # type: ignore[override]
         user = event.from_user
-        return user is not None and user.id in settings.admin_ids_list
+        if user is None:
+            return False
+        return user.id in settings.all_allowed_ids
+
+
+class IsAdmin(BaseFilter):
+    """
+    Admin-only filter: passes only if the sender's ID equals ADMIN_ID.
+
+    Applied to administrative commands (/admin_text) to restrict
+    broadcast and other privileged operations to a single admin.
+    """
+
+    async def __call__(
+        self, event: Union[Message, CallbackQuery]
+    ) -> bool:  # type: ignore[override]
+        user = event.from_user
+        if user is None:
+            return False
+        return user.id == settings.admin_id
 
 
 class MonitorFSM(StatesGroup):

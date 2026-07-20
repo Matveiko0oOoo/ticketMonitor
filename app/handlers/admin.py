@@ -45,11 +45,11 @@ async def cb_broadcast_text(message: Message, state: FSMContext, bot: Bot) -> No
     admin_text = message.text or ""
     await state.clear()
 
-    users = settings.allowed_users_list
+    users = settings.user_ids_list
     if not users:
         await message.answer(
             "\u26A0\uFE0F Список пользователей пуст. "
-            "Укажите ALLOWED_USERS в .env.",
+            "Укажите USER_IDS в .env.",
             parse_mode="HTML",
         )
         return
