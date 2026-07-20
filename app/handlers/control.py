@@ -142,9 +142,12 @@ async def cmd_status(message: Message) -> None:
             "Активных задач нет.",
             parse_mode="HTML",
         )
+        await _show_main_menu(message)
         return
 
     await message.answer("\n\n".join(lines), parse_mode="HTML")
+
+    await _show_main_menu(message)
 
 
 # ---------------------------------------------------------------------------
@@ -160,6 +163,7 @@ async def cmd_stop(message: Message) -> None:
 
     if not tasks and not drop_tasks:
         await message.answer("Нет активных задач для остановки.", parse_mode="HTML")
+        await _show_main_menu(message)
         return
 
     buttons: list[list[InlineKeyboardButton]] = []
@@ -187,6 +191,9 @@ async def cmd_stop(message: Message) -> None:
         )
 
     total = len(tasks) + len(drop_tasks)
+    buttons.append(
+        [InlineKeyboardButton(text="◀ На главную", callback_data="main:back")]
+    )
     kb = InlineKeyboardMarkup(inline_keyboard=buttons)
     await message.answer(
         f"Активных задач: <b>{total}</b>. Выберите действие:",
@@ -255,3 +262,27 @@ async def cb_stop_drop_task(callback: CallbackQuery) -> None:
             f"Задача <code>{task_id}</code> не найдена (возможно, уже завершена).",
             parse_mode="HTML",
         )
+
+
+# ---------------------------------------------------------------------------
+# Показать главное меню (для /status, /stop)
+# ---------------------------------------------------------------------------
+
+MAIN_MENU_TEXT = (
+    "<b>Система мониторинга билетов</b>\n\n"
+    "Бот отслеживает наличие билетов в театры и уведомляет при их появлении."
+)
+
+
+def _build_main_keyboard() -> InlineKeyboardMarkup:
+    buttons = [
+        [InlineKeyboardButton(text="🎭 Новый мониторинг", callback_data="main:monitor")],
+        [InlineKeyboardButton(text="📅 Старт продаж", callback_data="main:drop")],
+        [InlineKeyboardButton(text="📋 Активные задачи", callback_data="main:status")],
+        [InlineKeyboardButton(text="⛔ Остановить задачи", callback_data="main:stop")],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+async def _show_main_menu(message: Message) -> None:
+    await message.answer(MAIN_MENU_TEXT, reply_markup=_build_main_keyboard(), parse_mode="HTML")

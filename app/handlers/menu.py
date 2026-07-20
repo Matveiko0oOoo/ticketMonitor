@@ -171,9 +171,11 @@ async def cb_main_status(callback: CallbackQuery) -> None:
             "Активных задач нет.",
             parse_mode="HTML",
         )
+        await callback.message.answer(WELCOME_TEXT, reply_markup=_build_main_keyboard(), parse_mode="HTML")
         return
 
     await callback.message.answer("\n\n".join(lines), parse_mode="HTML")
+    await callback.message.answer(WELCOME_TEXT, reply_markup=_build_main_keyboard(), parse_mode="HTML")
 
 
 @router.callback_query(F.data == "main:stop", IsAllowedUser())
@@ -212,6 +214,9 @@ async def cb_main_stop(callback: CallbackQuery) -> None:
         )
 
     total = len(tasks) + len(drop_tasks)
+    buttons.append(
+        [InlineKeyboardButton(text="◀ На главную", callback_data="main:back")]
+    )
     kb = InlineKeyboardMarkup(inline_keyboard=buttons)
     await callback.message.answer(
         f"Активных задач: <b>{total}</b>. Выберите действие:",
