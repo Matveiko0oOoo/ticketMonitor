@@ -41,8 +41,10 @@ class Settings(BaseSettings):
     db_password: str = "postgres"
     db_name: str = "ticketmonitor"
 
-    # Monitoring interval in seconds
+    # Monitoring interval (seconds) and jitter
     parse_interval_sec: int = 60
+    parse_interval_jitter: int = 25
+    min_parse_interval: int = 10
 
     # Logging level: DEBUG or INFO
     log_level: str = "INFO"

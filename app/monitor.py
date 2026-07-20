@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import uuid
 from typing import List
 
@@ -246,6 +247,22 @@ async def cancel_monitor_by_id(monitor_id: int, monitor_type: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Randomized delay helper
+# ---------------------------------------------------------------------------
+
+def _randomized_sleep_time() -> int:
+    jitter = random.randint(-settings.parse_interval_jitter, settings.parse_interval_jitter)
+    sleep_time = settings.parse_interval_sec + jitter
+    return max(sleep_time, settings.min_parse_interval)
+
+
+async def _randomized_delay() -> None:
+    sleep_time = _randomized_sleep_time()
+    logger.debug("Sleeping for %d seconds...", sleep_time)
+    await asyncio.sleep(sleep_time)
+
+
+# ---------------------------------------------------------------------------
 # Drop-monitoring loop
 # ---------------------------------------------------------------------------
 
@@ -256,12 +273,11 @@ async def _drop_monitor_loop(
 ) -> None:
     """Poll the afisha page until shows appear for the target month, then
     notify only the task owner and exit."""
-    interval = settings.parse_interval_sec
-
     logger.info(
-        "[%s] Drop-monitoring loop started for '%s' | target=%d-%02d | interval=%ds",
+        "[%s] Drop-monitoring loop started for '%s' | target=%d-%02d | base_interval=%ds",
         monitor.task_id, monitor.theatre_name,
-        monitor.target_year, monitor.target_month, interval,
+        monitor.target_year, monitor.target_month,
+        settings.parse_interval_sec,
     )
 
     await asyncio.sleep(10)
@@ -295,7 +311,7 @@ async def _drop_monitor_loop(
                 monitor.task_id, monitor.target_year, monitor.target_month,
             )
 
-            await asyncio.sleep(interval)
+            await _randomized_delay()
 
         except asyncio.CancelledError:
             logger.info("[%s] Drop-monitoring task cancelled.", monitor.task_id)
@@ -305,7 +321,7 @@ async def _drop_monitor_loop(
                 "[%s] Unexpected error in drop-monitor loop: %s",
                 monitor.task_id, exc, exc_info=True,
             )
-            await asyncio.sleep(interval)
+            await _randomized_delay()
 
     monitor.active = False
     drop_task_storage.remove(monitor.task_id)
@@ -367,11 +383,10 @@ async def _monitor_loop(
     """Poll seat availability for a single show.  When seats appear,
     notify only the task owner, then stop."""
     show = monitor.show
-    interval = settings.parse_interval_sec
 
     logger.info(
-        "[%s] Monitoring loop started for '%s' (event_id=%s, interval=%ds)",
-        monitor.task_id, show.title, show.event_id, interval,
+        "[%s] Monitoring loop started for '%s' (event_id=%s, base_interval=%ds)",
+        monitor.task_id, show.title, show.event_id, settings.parse_interval_sec,
     )
 
     await asyncio.sleep(10)
@@ -382,8 +397,8 @@ async def _monitor_loop(
 
             if seats is None:
                 logger.debug(
-                    "[%s] Seats fetch returned None (error), retrying in %ds",
-                    monitor.task_id, interval,
+                    "[%s] Seats fetch returned None (error), retrying...",
+                    monitor.task_id,
                 )
             elif seats:
                 logger.info(
@@ -405,7 +420,7 @@ async def _monitor_loop(
                     "[%s] No seats for '%s' yet.", monitor.task_id, show.title
                 )
 
-            await asyncio.sleep(interval)
+            await _randomized_delay()
 
         except asyncio.CancelledError:
             logger.info("[%s] Monitoring task cancelled.", monitor.task_id)
@@ -415,7 +430,7 @@ async def _monitor_loop(
                 "[%s] Unexpected error in monitor loop: %s\n%s",
                 monitor.task_id, exc, exc_info=True,
             )
-            await asyncio.sleep(interval)
+            await _randomized_delay()
 
     monitor.active = False
     logger.info("[%s] Monitoring loop exited for '%s'.", monitor.task_id, show.title)
