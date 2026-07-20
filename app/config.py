@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     # Comma-separated admin IDs, e.g. "123456,789012"
     admin_ids: str
 
+    # Comma-separated all allowed user IDs, e.g. "111111,222222,333333"
+    allowed_users: str = ""
+
+    # Single admin ID who can send broadcasts
+    admin_id: int = 0
+
     # Monitoring interval in seconds
     parse_interval_sec: int = 60
 
@@ -54,6 +60,13 @@ class Settings(BaseSettings):
     def admin_ids_list(self) -> List[int]:
         """Return admin IDs as a list of integers."""
         return [int(uid.strip()) for uid in self.admin_ids.split(",") if uid.strip()]
+
+    @property
+    def allowed_users_list(self) -> List[int]:
+        """Return all allowed user IDs as a list of integers."""
+        if not self.allowed_users:
+            return self.admin_ids_list
+        return [int(uid.strip()) for uid in self.allowed_users.split(",") if uid.strip()]
 
     @property
     def numeric_log_level(self) -> int:
