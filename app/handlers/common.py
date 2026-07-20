@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Union
 
 from aiogram.filters import BaseFilter
+from aiogram.filters.callback_data import CallbackData
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
@@ -62,3 +63,8 @@ class DropMonitorFSM(StatesGroup):
     """FSM states for the /dropMonitoring flow."""
 
     choose_theatre = State()
+
+
+class CancelMonitorCallback(CallbackData, prefix="cancel_mon"):
+    monitor_id: int
+    monitor_type: str  # "seat" or "drop"

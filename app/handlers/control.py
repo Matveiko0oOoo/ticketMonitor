@@ -17,8 +17,9 @@ from aiogram.types import (
     Message,
 )
 
-from app.handlers.common import IsAllowedUser
+from app.handlers.common import CancelMonitorCallback, IsAllowedUser
 from app.monitor import (
+    cancel_monitor_by_id,
     stop_all_drop_tasks,
     stop_all_drop_tasks_for_user,
     stop_all_tasks,
@@ -112,32 +113,7 @@ async def cmd_status(message: Message) -> None:
     tasks = task_storage.list_active_for_user(user_id)
     drop_tasks = drop_task_storage.list_active_for_user(user_id)
 
-    lines: list[str] = []
-
-    if tasks:
-        lines.append("<b>Активные задачи мониторинга билетов:</b>\n")
-        for t in tasks:
-            notified_mark = " [уведомлено]" if t.notified else ""
-            lines.append(
-                f"• <code>{t.task_id}</code>{notified_mark}\n"
-                f"  {t.show.theatre_name}\n"
-                f"  <b>{t.show.title}</b>\n"
-                f"  {t.show.date_str} {t.show.time_str}"
-            )
-
-    if drop_tasks:
-        if lines:
-            lines.append("")
-        lines.append("<b>Активные задачи отслеживания продаж:</b>\n")
-        for t in drop_tasks:
-            month_name = next_month_name_ru(t.target_month)
-            lines.append(
-                f"• <code>{t.task_id}</code>\n"
-                f"  {t.theatre_name}\n"
-                f"  Цель: {month_name} {t.target_year}"
-            )
-
-    if not lines:
+    if not tasks and not drop_tasks:
         await message.answer(
             "Активных задач нет.",
             parse_mode="HTML",
@@ -145,7 +121,44 @@ async def cmd_status(message: Message) -> None:
         await _show_main_menu(message)
         return
 
-    await message.answer("\n\n".join(lines), parse_mode="HTML")
+    if tasks:
+        await message.answer("<b>Активные задачи мониторинга билетов:</b>", parse_mode="HTML")
+        for t in tasks:
+            notified_mark = " [уведомлено]" if t.notified else ""
+            text = (
+                f"<b>{t.show.title}</b>\n"
+                f"{t.show.theatre_name}\n"
+                f"{t.show.date_str} {t.show.time_str}\n"
+                f"ID: <code>{t.task_id}</code>{notified_mark}"
+            )
+            kb = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(
+                    text="❌ Отменить",
+                    callback_data=CancelMonitorCallback(
+                        monitor_id=t.monitor_id, monitor_type="seat",
+                    ).pack(),
+                )
+            ]])
+            await message.answer(text, reply_markup=kb, parse_mode="HTML")
+
+    if drop_tasks:
+        await message.answer("<b>Активные задачи отслеживания продаж:</b>", parse_mode="HTML")
+        for t in drop_tasks:
+            month_name = next_month_name_ru(t.target_month)
+            text = (
+                f"{t.theatre_name}\n"
+                f"Цель: {month_name} {t.target_year}\n"
+                f"ID: <code>{t.task_id}</code>"
+            )
+            kb = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(
+                    text="❌ Отменить",
+                    callback_data=CancelMonitorCallback(
+                        monitor_id=t.monitor_id, monitor_type="drop",
+                    ).pack(),
+                )
+            ]])
+            await message.answer(text, reply_markup=kb, parse_mode="HTML")
 
     await _show_main_menu(message)
 
@@ -260,6 +273,30 @@ async def cb_stop_drop_task(callback: CallbackQuery) -> None:
     else:
         await callback.message.edit_text(
             f"Задача <code>{task_id}</code> не найдена (возможно, уже завершена).",
+            parse_mode="HTML",
+        )
+
+
+# ---------------------------------------------------------------------------
+# Cancel monitor inline button handler (from /status)
+# ---------------------------------------------------------------------------
+
+@router.callback_query(CancelMonitorCallback.filter(), IsAllowedUser())
+async def cb_cancel_monitor(callback: CallbackQuery) -> None:
+    """Handle the cancel button pressed from a /status task card."""
+    data = CancelMonitorCallback.unpack(callback.data)
+    success = await cancel_monitor_by_id(data.monitor_id, data.monitor_type)
+
+    if success:
+        await callback.answer("✅ Мониторинг отменён!")
+        await callback.message.edit_text(
+            "<s>❌ Мониторинг отменён</s>",
+            parse_mode="HTML",
+        )
+    else:
+        await callback.answer("❌ Задача не найдена", show_alert=True)
+        await callback.message.edit_text(
+            "Задача не найдена (возможно, уже отменена).",
             parse_mode="HTML",
         )
 

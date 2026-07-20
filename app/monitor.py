@@ -221,6 +221,30 @@ async def stop_all_drop_tasks_for_user(user_id: int) -> int:
     return stopped
 
 
+async def cancel_monitor_by_id(monitor_id: int, monitor_type: str) -> bool:
+    """Cancel a monitoring task by its DB primary key.
+
+    Looks up the task in the in-memory storage by monitor_id,
+    cancels its asyncio task, removes it from storage, and sets
+    status to 'stopped' in PostgreSQL.
+
+    Returns True if a task was found and cancelled.
+    """
+    if monitor_type == "seat":
+        monitor = task_storage.get_by_monitor_id(monitor_id)
+        if monitor is None:
+            return False
+        await stop_monitor_task(monitor.task_id)
+        return True
+    elif monitor_type == "drop":
+        monitor = drop_task_storage.get_by_monitor_id(monitor_id)
+        if monitor is None:
+            return False
+        await stop_drop_monitor_task(monitor.task_id)
+        return True
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Drop-monitoring loop
 # ---------------------------------------------------------------------------
